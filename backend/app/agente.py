@@ -1,10 +1,9 @@
 import json, os
-from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from .db import Item, Proyecto
-from .main import actual, bd
+from .db import Item, hoy
+from .main import actual, bd, visibles
 from .almacen import Almacen, Producto
 from .dinero import Cuenta
 from .personal import Trabajador
@@ -27,7 +26,7 @@ ACCIONES = {
 
 def catalogos(s, u):
     de = lambda m: s.scalars(select(m).where(m.org_id == u.org_id)).all()
-    obras = {p.id: p.nombre for p in de(Proyecto)}
+    obras = {p.id: p.nombre for p in visibles(s, u)}
     return {
         "obras": obras,
         "items": {i.id: f"{obras[i.proyecto_id]}: {i.descripcion} ({i.unidad})" for i in s.scalars(select(Item).where(Item.proyecto_id.in_(obras)))},
@@ -74,7 +73,7 @@ def proponer(d: Pedido, u=Depends(actual), s=Depends(bd)):
         raise HTTPException(403, "Tu rol no puede usar el asistente.")
     cat = catalogos(s, u)
     s.close()  # no retener la base de datos mientras responde el modelo
-    sistema = (f"Conviertes lo que dicta una persona de una constructora en registros. Hoy es {date.today()}. "
+    sistema = (f"Conviertes lo que dicta una persona de una constructora en registros. Hoy es {hoy()}. "
                "Usa solo estas acciones y campos (el ? marca opcional): "
                + json.dumps({k: [c[0] for c in v[4]] for k, v in permitidas.items()})
                + ". Usa los id de estos catálogos: " + json.dumps(cat, ensure_ascii=False)

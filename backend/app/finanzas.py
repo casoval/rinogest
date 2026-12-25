@@ -36,6 +36,10 @@ class Comprobante(Base):
 
 rutas = APIRouter(prefix="/api/finanzas")
 
+def sin_contratista(u):
+    if u.rol == "contratista":
+        raise HTTPException(403, "Tu rol no puede hacer esto.")
+
 def mi_mov(s, u, mid):
     m = s.get(Movimiento, mid)
     if not m or m.org_id != u.org_id or (u.rol not in JEFES and u.id not in (m.persona_id, m.creado_por)):
@@ -44,6 +48,7 @@ def mi_mov(s, u, mid):
 
 @rutas.get("")
 def resumen(u=Depends(actual), s=Depends(bd)):
+    sin_contratista(u)
     de = lambda m: s.scalars(select(m).where(m.org_id == u.org_id).order_by(m.nombre)).all()
     propios = select(Movimiento.id).where(Movimiento.org_id == u.org_id)
     if u.rol not in JEFES:
@@ -70,7 +75,7 @@ def categoria(d: Nombre, u=Depends(actual), s=Depends(bd)):
 
 @rutas.post("/proveedores")
 def proveedor(d: NuevoProveedor, u=Depends(actual), s=Depends(bd)):
-    s.add(Proveedor(org_id=u.org_id, **d.model_dump())); s.commit()
+    sin_contratista(u); s.add(Proveedor(org_id=u.org_id, **d.model_dump())); s.commit()
     return {"ok": True}
 
 @rutas.delete("/{tipo}/{ident}")

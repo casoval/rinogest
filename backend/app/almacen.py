@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, Numeric, String, func, select
 from sqlalchemy.orm import Mapped, mapped_column as col
-from .db import Base, Item, Organizacion, Proyecto, Usuario
-from .main import actual, bd, gerente, propio
+from .db import Base, Item, Organizacion, Proyecto, Usuario, ahora
+from .main import actual, bd, gerente, propio, visibles
+from .presupuesto import ItemInfo
 from .planillas import vigente
 from .personal import costo_personal
 from .dinero import Cuenta, Movimiento, bloquear, mio, revisar_saldo
@@ -41,7 +42,7 @@ class Stock(Base):
     dinero_id: Mapped[int | None] = col(ForeignKey("movimiento_dinero.id"))
     anulado: Mapped[bool] = col(default=False)
     creado_por: Mapped[int] = col(ForeignKey("usuario.id"))
-    creado_en: Mapped[datetime] = col(default=datetime.now)
+    creado_en: Mapped[datetime] = col(default=ahora)
 
 class Avance(Base):
     __tablename__ = "avance"
@@ -105,7 +106,8 @@ def resumen(u=Depends(actual), s=Depends(bd)):
     alm = {a.id: a.nombre for a in todos(Almacen)}
     pro = {p.id: p for p in todos(Producto)}
     movs = vigentes(s, org)
-    items = s.execute(select(Item, Proyecto.nombre).join(Proyecto, Item.proyecto_id == Proyecto.id).where(Proyecto.org_id == org))
+    obras = [p.id for p in visibles(s, u)]
+    items = s.execute(select(Item, Proyecto.nombre).join(Proyecto, Item.proyecto_id == Proyecto.id).where(Proyecto.id.in_(obras)))
     return {
         "almacenes": [{"id": i, "nombre": n} for i, n in alm.items()],
         "productos": [{"id": p.id, "nombre": p.nombre, "unidad": p.unidad} for p in pro.values()],
@@ -138,6 +140,9 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
     a = mio(s, Almacen, d.almacen_id, u.org_id)
     m = Stock(org_id=u.org_id, creado_por=u.id, tipo=d.tipo, producto_id=p.id, cantidad=d.cantidad)
     if d.tipo == "compra":
+        from .pedidos import exigido
+        if exigido(s, u):
+            raise HTTPException(409, "Tu empresa compra por pedido. Créalo en la sección Pedidos.")
         if not d.total:
             raise HTTPException(400, "Indica el importe total.")
         g = Movimiento(org_id=u.org_id, creado_por=u.id, tipo="gasto", monto=d.total, concepto=f"Compra: {p.nombre}"[:250])
@@ -200,16 +205,24 @@ def ver_avance(pid: int, u=Depends(actual), s=Depends(bd)):
     directos = sum((x.monto for x in s.scalars(select(Movimiento).where(
         Movimiento.proyecto_id == pid, Movimiento.tipo == "gasto", Movimiento.estado == "aprobado"))), Decimal(0))
     filas, total, ejecutado = [], Decimal(0), Decimal(0)
+    previsto, sin_costo = Decimal(0), False
     for i in s.scalars(select(Item).where(Item.proyecto_id == pid)):
         hecho = sum((a.cantidad for a in s.scalars(select(Avance).where(Avance.item_id == i.id))), Decimal(0))
         cant = vigente(s, i)
-        total += cant * i.precio; ejecutado += hecho * i.precio
+        total += cant * i.precio; ejecutado += min(hecho, cant) * i.precio
+        info = s.get(ItemInfo, i.id)
+        if info and info.costo is not None:
+            previsto += cant * info.costo
+        else:
+            sin_costo = True
         filas.append({"id": i.id, "descripcion": i.descripcion, "unidad": i.unidad, "cantidad": float(cant),
                       "ejecutado": float(hecho), "material": float(sum((m.costo for m in consumos if m.item_id == i.id), Decimal(0)))})
     gastado = costo_personal(s, pid) + directos + sum((m.costo for m in consumos), Decimal(0))
-    return {"items": filas, "gastado": float(gastado),
+    # con costo en todos los ítems se compara costo contra costo; si no, contra el precio de venta
+    base = previsto if previsto and not sin_costo else total
+    return {"items": filas, "gastado": float(gastado), "base": "costo" if previsto and not sin_costo else "venta",
             "fisico": float(ejecutado / total * 100) if total else 0,
-            "financiero": float(gastado / total * 100) if total else 0}
+            "financiero": float(gastado / base * 100) if base else 0}
 
 @rutas.post("/avance")
 def avanzar(d: NuevoAvance, u=Depends(actual), s=Depends(bd)):

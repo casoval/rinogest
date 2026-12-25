@@ -1,11 +1,12 @@
 import hashlib, hmac, os, secrets
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from decimal import Decimal
 from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from .db import Base, Item, Organizacion, Proyecto, Sesion, Session, Usuario, engine
+from .db import Base, Item, Organizacion, Proyecto, Sesion, Session, Usuario, engine, Asignacion, SesionVence, UsuarioBaja, ahora
 
 PLANES = {"gratuito": (1, 1), "profesional": (5, 5), "empresa": (15, 15), "corporativo": (40, 40)}  # usuarios, proyectos
 Rol = Literal["gerente", "administrador", "residente", "comprador", "almacenero", "contratista"]
@@ -26,8 +27,9 @@ def cifrar(clave: str, sal: str | None = None) -> str:
     return sal + "$" + hashlib.pbkdf2_hmac("sha256", clave.encode(), sal.encode(), 600_000).hex()
 
 def actual(authorization: str = Header(""), s=Depends(bd)) -> Usuario:
-    ses = s.get(Sesion, authorization.removeprefix("Bearer "))
-    if not ses:
+    token = authorization.removeprefix("Bearer ")
+    ses, v = s.get(Sesion, token), s.get(SesionVence, token)
+    if not ses or not v or v.vence < ahora() or s.get(UsuarioBaja, ses.usuario_id):
         raise HTTPException(401, "Inicia sesión.")
     return s.get(Usuario, ses.usuario_id)
 
@@ -56,6 +58,7 @@ class NuevoItem(BaseModel):
     unidad: str = Field(min_length=1)
     cantidad: Decimal = Field(gt=0)
     precio: Decimal = Field(ge=0)
+    costo: Decimal | None = Field(None, ge=0)
 
 def crear_usuario(s, org_id, d, rol):
     correo = d.correo.lower()
@@ -67,18 +70,30 @@ def crear_usuario(s, org_id, d, rol):
 
 def abrir(s, u):
     t = secrets.token_hex(32)
-    s.add(Sesion(token=t, usuario_id=u.id)); s.commit()
+    s.add_all([Sesion(token=t, usuario_id=u.id), SesionVence(token=t, vence=ahora() + timedelta(days=30))]); s.commit()
     return {"token": t}
 
 def con_tope(s, modelo, u, i, que):
     org = s.get(Organizacion, u.org_id, with_for_update=True)
     tope = PLANES[org.plan][i]
-    if s.scalar(select(func.count()).select_from(modelo).where(modelo.org_id == org.id)) >= tope:
+    q = select(func.count()).select_from(modelo).where(modelo.org_id == org.id)
+    if modelo is Usuario:
+        q = q.where(Usuario.id.not_in(select(UsuarioBaja.usuario_id)))
+    if s.scalar(q) >= tope:
         raise HTTPException(403, f"Tu plan permite {tope} {que}.")
+
+JEFES = ("gerente", "administrador")
+
+def visibles(s, u):
+    """Obras que puede ver: los jefes todas; los demás, solo las asignadas."""
+    q = select(Proyecto).where(Proyecto.org_id == u.org_id).order_by(Proyecto.id)
+    if u.rol not in JEFES:
+        q = q.where(Proyecto.id.in_(select(Asignacion.proyecto_id).where(Asignacion.usuario_id == u.id)))
+    return s.scalars(q).all()
 
 def propio(s, u, pid) -> Proyecto:
     p = s.get(Proyecto, pid)
-    if not p or p.org_id != u.org_id:
+    if not p or p.org_id != u.org_id or (u.rol not in JEFES and not s.get(Asignacion, (pid, u.id))):
         raise HTTPException(404, "Proyecto no encontrado.")
     return p
 
@@ -87,31 +102,38 @@ def registro(d: Registro, s=Depends(bd)):
     org = Organizacion(nombre=d.empresa, plan=os.getenv("PLAN_INICIAL", "gratuito")); s.add(org); s.flush()
     return abrir(s, crear_usuario(s, org.id, d, "gerente"))
 
+FALLOS: dict[str, list] = {}  # en memoria: se reinicia con el servidor
+
+def coincide(u, clave):
+    return hmac.compare_digest(u.clave, cifrar(clave, u.clave.split("$")[0]))
+
 @app.post("/api/ingreso")
 def ingreso(d: Acceso, s=Depends(bd)):
-    u = s.scalar(select(Usuario).where(Usuario.correo == d.correo.lower()))
-    if not u or not hmac.compare_digest(u.clave, cifrar(d.clave, u.clave.split("$")[0])):
+    correo, limite = d.correo.lower(), ahora() - timedelta(minutes=15)
+    recientes = [x for x in FALLOS.get(correo, []) if x > limite]
+    if len(recientes) >= 8:
+        raise HTTPException(429, "Demasiados intentos. Espera 15 minutos.")
+    u = s.scalar(select(Usuario).where(Usuario.correo == correo))
+    if not u or not coincide(u, d.clave) or s.get(UsuarioBaja, u.id):
+        FALLOS[correo] = recientes + [ahora()]
         raise HTTPException(401, "Correo o contraseña incorrectos.")
+    FALLOS.pop(correo, None)
     return abrir(s, u)
+
+@app.post("/api/salir")
+def salir(authorization: str = Header(""), u=Depends(actual), s=Depends(bd)):
+    token = authorization.removeprefix("Bearer ")
+    s.delete(s.get(SesionVence, token)); s.delete(s.get(Sesion, token)); s.commit()
+    return {"ok": True}
 
 @app.get("/api/yo")
 def yo(u=Depends(actual), s=Depends(bd)):
     o = s.get(Organizacion, u.org_id)
     return {"id": u.id, "nombre": u.nombre, "rol": u.rol, "empresa": o.nombre, "plan": o.plan}
 
-@app.get("/api/equipo")
-def equipo(u=Depends(gerente), s=Depends(bd)):
-    return [{"id": x.id, "nombre": x.nombre, "rol": x.rol} for x in s.scalars(select(Usuario).where(Usuario.org_id == u.org_id))]
-
-@app.post("/api/equipo")
-def agregar(d: Miembro, u=Depends(gerente), s=Depends(bd)):
-    con_tope(s, Usuario, u, 0, "usuario(s)")
-    crear_usuario(s, u.org_id, d, d.rol); s.commit()
-    return {"ok": True}
-
 @app.get("/api/proyectos")
 def proyectos(u=Depends(actual), s=Depends(bd)):
-    return [{"id": p.id, "nombre": p.nombre} for p in s.scalars(select(Proyecto).where(Proyecto.org_id == u.org_id))]
+    return [{"id": p.id, "nombre": p.nombre} for p in visibles(s, u)]
 
 @app.post("/api/proyectos")
 def nuevo(d: NuevoProyecto, u=Depends(gerente), s=Depends(bd)):
@@ -125,15 +147,21 @@ def items(pid: int, u=Depends(actual), s=Depends(bd)):
     # el contratista todavía no tiene ítems asignados: no ve precios
     if u.rol in ("contratista", "almacenero"):
         raise HTTPException(403, "Tu rol no ve el presupuesto.")
-    return [{"id": i.id, "descripcion": i.descripcion, "unidad": i.unidad, "cantidad": float(i.cantidad), "precio": float(i.precio)}
-            for i in s.scalars(select(Item).where(Item.proyecto_id == pid))]
+    from .presupuesto import extras
+    return [{"id": i.id, "descripcion": i.descripcion, "unidad": i.unidad, "cantidad": float(i.cantidad), "precio": float(i.precio),
+             **extras(s, i.id, u.rol in JEFES)}
+            for i in s.scalars(select(Item).where(Item.proyecto_id == pid).order_by(Item.id))]
 
 @app.post("/api/proyectos/{pid}/items")
 def nuevo_item(pid: int, d: NuevoItem, u=Depends(actual), s=Depends(bd)):
     propio(s, u, pid)
     if u.rol not in ("gerente", "residente"):
         raise HTTPException(403, "Tu rol no puede editar el presupuesto.")
-    s.add(Item(proyecto_id=pid, **d.model_dump())); s.commit()
+    from .presupuesto import poner_costo
+    i = Item(proyecto_id=pid, **d.model_dump(exclude={"costo"})); s.add(i); s.flush()
+    if u.rol == "gerente":
+        poner_costo(s, i.id, d.costo)
+    s.commit()
     return {"ok": True}
 
 from .dinero import rutas  # noqa: E402
@@ -152,3 +180,9 @@ from .catalogo import rutas as rutas_catalogo  # noqa: E402
 app.include_router(rutas_catalogo)
 from .finanzas import rutas as rutas_finanzas  # noqa: E402
 app.include_router(rutas_finanzas)
+from .usuarios import rutas as rutas_usuarios  # noqa: E402
+app.include_router(rutas_usuarios)
+from .presupuesto import rutas as rutas_presupuesto  # noqa: E402
+app.include_router(rutas_presupuesto)
+from .pedidos import rutas as rutas_pedidos  # noqa: E402
+app.include_router(rutas_pedidos)

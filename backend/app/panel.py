@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, String, select
 from sqlalchemy.orm import Mapped, mapped_column as col
-from .db import Base, Proyecto
+from .db import Base, Proyecto, hoy as hoy_bolivia
 from .main import actual, bd
 from . import almacen, dinero, personal, planillas
 
@@ -24,7 +24,7 @@ def jefe(u=Depends(actual)):
 
 @rutas.get("")
 def panel(u=Depends(jefe), s=Depends(bd)):
-    hoy = date.today(); limite = hoy + timedelta(days=30)
+    hoy = hoy_bolivia(); limite = hoy + timedelta(days=30)
     obras, por_cobrar = [], 0.0
     for p in s.scalars(select(Proyecto).where(Proyecto.org_id == u.org_id)):
         a = almacen.ver_avance(p.id, u, s)
@@ -45,7 +45,7 @@ def panel(u=Depends(jefe), s=Depends(bd)):
             avisos.append("Hay obra ejecutada sin presentar en planilla")
         rojo = (margen is not None and margen < 0) or a["financiero"] - a["fisico"] > 10
         obras.append({"id": p.id, "nombre": p.nombre, "semaforo": "Atender" if rojo else "Revisar" if avisos else "En orden",
-                      "contrato": v["contrato_vigente"], "fisico": a["fisico"], "gastado": a["gastado"], "final": final,
+                      "contrato": v["contrato_vigente"], "fisico": a["fisico"], "financiero": a["financiero"], "base": a["base"], "gastado": a["gastado"], "final": final,
                       "margen": margen, "cobrado": v["cobrado"], "por_cobrar": falta, "avisos": avisos})
     d = dinero.resumen(u, s)
     per = personal.resumen(u, s)

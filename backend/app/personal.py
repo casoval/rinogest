@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, Numeric, String, select
 from sqlalchemy.orm import Mapped, mapped_column as col
-from .db import Base, Proyecto
-from .main import actual, bd, propio
+from .db import Base, Proyecto, hoy
+from .main import actual, bd, propio, visibles
 from .dinero import Cuenta, Movimiento, bloquear, mio, revisar_saldo
 
 class Trabajador(Base):
@@ -101,10 +101,11 @@ def resumen(u=Depends(actual), s=Depends(bd)):
     for t in s.scalars(select(Trabajador).where(Trabajador.org_id == u.org_id)):
         dias, adelanto, pagos = pendientes(s, t)
         aportes += sum((p.descuento + p.patronal for p in pagos), CERO)
-        gente.append({"id": t.id, "nombre": t.nombre, "cargo": t.cargo, "dias": float(sum((a.dias for a in dias), CERO)),
+        gente.append({"id": t.id, "nombre": t.nombre, "cargo": t.cargo, "jornal": float(t.jornal),
+                      "asistencias": [{"id": a.id, "fecha": a.fecha, "dias": float(a.dias), "proyecto_id": a.proyecto_id} for a in sorted(dias, key=lambda a: a.fecha, reverse=True)], "dias": float(sum((a.dias for a in dias), CERO)),
                       "ganado": float(sum((a.monto for a in dias), CERO)), "adelanto": float(adelanto)})
     subs = []
-    q = select(Subcontrato).join(Proyecto, Subcontrato.proyecto_id == Proyecto.id).where(Proyecto.org_id == u.org_id)
+    q = select(Subcontrato).where(Subcontrato.proyecto_id.in_([o.id for o in visibles(s, u)]))
     for x in s.scalars(q):
         avance, pagado = sub_saldos(s, x)
         subs.append({"id": x.id, "nombre": f"{x.contratista}: {x.alcance}", "monto": float(x.monto), "avance": float(avance),
@@ -134,10 +135,35 @@ def asistencia(d: NuevaAsistencia, u=Depends(actual), s=Depends(bd)):
     t = mio(s, Trabajador, d.trabajador_id, u.org_id)
     if d.proyecto_id:
         propio(s, u, d.proyecto_id)
+    if d.fecha > hoy():
+        raise HTTPException(400, "No se registra asistencia de fechas futuras.")
     ya = sum((a.dias for a in s.scalars(select(Asistencia).where(Asistencia.trabajador_id == t.id, Asistencia.fecha == d.fecha))), CERO)
     if ya + d.dias > 1:
         raise HTTPException(400, "Ese trabajador ya tiene el día registrado.")
     s.add(Asistencia(monto=c2(t.jornal * d.dias), **d.model_dump())); s.commit()
+    return {"ok": True}
+
+@rutas.delete("/asistencia/{aid}")
+def quitar_asistencia(aid: int, u=Depends(actual), s=Depends(bd)):
+    permitir(u, "residente"); bloquear(s, u)
+    a = s.get(Asistencia, aid)
+    t = a and s.get(Trabajador, a.trabajador_id)
+    if not t or t.org_id != u.org_id:
+        raise HTTPException(404, "No encontrado.")
+    if a.proyecto_id:
+        propio(s, u, a.proyecto_id)
+    if a not in pendientes(s, t)[0]:
+        raise HTTPException(409, "Ese día ya está pagado. Anula primero el pago.")
+    a.pago_id = None
+    s.delete(a); s.commit()
+    return {"ok": True}
+
+@rutas.put("/trabajadores/{tid}")
+def editar_trabajador(tid: int, d: NuevoTrabajador, u=Depends(actual), s=Depends(bd)):
+    permitir(u)
+    t = mio(s, Trabajador, tid, u.org_id)
+    t.nombre, t.cargo, t.jornal = d.nombre, d.cargo, d.jornal  # vale para los días que se registren desde ahora
+    s.commit()
     return {"ok": True}
 
 def salida(s, u, tipo, monto, cuenta_id, concepto):

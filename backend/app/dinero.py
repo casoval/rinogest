@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, Numeric, String, select
 from sqlalchemy.orm import Mapped, mapped_column as col
-from .db import Base, Organizacion, Usuario
+from .db import Base, Organizacion, Usuario, ahora
 from .main import actual, bd, gerente, propio
 
 class Cuenta(Base):
@@ -37,7 +37,7 @@ class Movimiento(Base):
     deuda_id: Mapped[int | None] = col(ForeignKey("deuda.id"))
     creado_por: Mapped[int] = col(ForeignKey("usuario.id"))
     resuelto_por: Mapped[int | None] = col(ForeignKey("usuario.id"))
-    creado_en: Mapped[datetime] = col(default=datetime.now)
+    creado_en: Mapped[datetime] = col(default=ahora)
 
 rutas = APIRouter(prefix="/api/dinero")
 JEFES = ("gerente", "administrador")
@@ -100,6 +100,20 @@ def revisar_saldo(s, m):
         raise HTTPException(400, "Devuelve más de lo que tiene en su fondo.")
     if m.deuda_id and pagado(s.get(Deuda, m.deuda_id), movs) + m.monto > s.get(Deuda, m.deuda_id).total:
         raise HTTPException(400, "El pago supera la deuda.")
+
+def revisar_retiro(s, m):
+    """No deja anular una entrada que ya se gastó: algo quedaría en negativo."""
+    resto = [x for x in todos(s, m.org_id) if x.id != m.id]
+    if m.tipo in ENTRADAS and m.cuenta_id and saldo_cuenta(s.get(Cuenta, m.cuenta_id), resto) < 0:
+        raise HTTPException(409, "Ese dinero ya se gastó: la cuenta quedaría en negativo. Anula primero las salidas posteriores.")
+    if m.tipo == "entrega" and saldo_fondo(m.persona_id, resto) < 0:
+        raise HTTPException(409, "La persona ya gastó esa entrega. Anula primero sus gastos o devoluciones.")
+    if m.tipo == "anticipo":
+        from .planillas import Planilla, cobrado
+        amortizado = sum((p.amortizacion for p in s.scalars(select(Planilla).where(
+            Planilla.proyecto_id == m.proyecto_id, Planilla.anulada.is_(False)))), Decimal(0))
+        if cobrado(s, m.proyecto_id, "anticipo") - m.monto < amortizado:
+            raise HTTPException(409, "Ese anticipo ya se descontó en planillas. Anula primero la última planilla.")
 
 @rutas.get("")
 def resumen(u=Depends(actual), s=Depends(bd)):
@@ -167,6 +181,8 @@ def resolver(mid: int, accion: Literal["aprobar", "rechazar", "anular"], u=Depen
         raise HTTPException(409, "Ese movimiento ya no admite esta acción.")
     if accion == "aprobar":
         revisar_saldo(s, m)
+    if accion == "anular":
+        revisar_retiro(s, m)
     if accion != "aprobar":
         from .almacen import Stock, revisar_anulacion
         for x in s.scalars(select(Stock).where(Stock.dinero_id == m.id)):

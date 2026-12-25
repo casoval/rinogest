@@ -26,7 +26,7 @@ export default function Panel() {
       <div className="rejilla">{d.obras.map((o: any) => <article key={o.id}>
         <header><h3>{o.nombre}</h3><span className="estado" style={{ background: COLOR[o.semaforo] }}>{o.semaforo}</span></header>
         {barra("Avance físico", o.fisico, "fisico")}
-        {barra("Presupuesto gastado", o.contrato ? (o.gastado / o.contrato) * 100 : 0, "gasto")}
+        {barra(o.base === "costo" ? "Costo previsto gastado" : "Gasto sobre precio de venta", o.financiero, "gasto")}
         <dl>
           <dt>Gastado</dt><dd>{bs(o.gastado)}</dd>
           <dt>Cobrado</dt><dd>{bs(o.cobrado)}</dd>

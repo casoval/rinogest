@@ -12,7 +12,7 @@ export default function Avance({ p }: { p: any }) {
     <section>
       <h2>Avance de {p.nombre}</h2>
       {barra("Avance físico", d.fisico)}
-      {barra("Gasto respecto del presupuesto", d.financiero)}
+      {barra(d.base === "costo" ? "Gasto contra costo previsto" : "Gasto sobre precio de venta (faltan costos en los ítems)", d.financiero)}
       <p>Gastado: {bs(d.gastado)}</p>
       <div className="tabla"><table>
         <thead><tr><th>Ítem</th><th>Ejecutado</th><th>Contrato</th><th>Material usado</th></tr></thead>

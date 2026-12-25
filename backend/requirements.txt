@@ -4,3 +4,4 @@ sqlalchemy>=2
 httpx
 psycopg[binary]
 google-genai>=2.8
+openpyxl>=3.1

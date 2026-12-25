@@ -6,10 +6,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, Numeric, String, or_, select
 from sqlalchemy.orm import Mapped, mapped_column as col
 from .db import Base, Item, Proyecto
-from .main import actual, bd, gerente, propio, con_tope, NuevoItem
+from .main import actual, bd, gerente, propio, visibles, con_tope, NuevoItem
 from .dinero import mio
 from .almacen import Almacen, Producto, Stock, Avance, vigentes, existencias
 from .planillas import Linea, Modificacion
+from .presupuesto import borrar, poner_costo
 
 class Categoria(Base):
     __tablename__ = "categoria"
@@ -105,6 +106,9 @@ def editar_producto(pid: int, d: DatosProducto, u=Depends(bodega), s=Depends(bd)
 @rutas.delete("/productos/{pid}")
 def borrar_producto(pid: int, u=Depends(bodega), s=Depends(bd)):
     p = mio(s, Producto, pid, u.org_id)
+    from .pedidos import PedidoLinea
+    if s.scalar(select(PedidoLinea).where(PedidoLinea.producto_id == pid).limit(1)):
+        raise HTTPException(409, "El producto está en un pedido y no se puede eliminar.")
     if s.scalar(select(Stock).where(Stock.producto_id == pid).limit(1)):
         raise HTTPException(409, "El producto tiene movimientos y no se puede eliminar.")
     info = s.get(ProductoInfo, pid)
@@ -129,7 +133,7 @@ def borrar_almacen(aid: int, u=Depends(gerente), s=Depends(bd)):
 @rutas.get("/obras")
 def obras(u=Depends(actual), s=Depends(bd)):
     r = []
-    for p in s.scalars(select(Proyecto).where(Proyecto.org_id == u.org_id)):
+    for p in visibles(s, u):
         x = s.get(ObraInfo, p.id) or ObraInfo(cliente="", ubicacion="", estado="En ejecución")
         r.append({"id": p.id, "nombre": p.nombre, "cliente": x.cliente, "ubicacion": x.ubicacion, "inicio": x.inicio, "fin": x.fin, "estado": x.estado})
     return r
@@ -160,12 +164,13 @@ def item_libre(s, u, iid):
 @rutas.put("/items/{iid}")
 def editar_item(iid: int, d: NuevoItem, u=Depends(gerente), s=Depends(bd)):
     i = item_libre(s, u, iid)
-    for k, v in d.model_dump().items():
+    for k, v in d.model_dump(exclude={"costo"}).items():
         setattr(i, k, v)
+    poner_costo(s, i.id, d.costo)
     s.commit()
     return {"ok": True}
 
 @rutas.delete("/items/{iid}")
 def borrar_item(iid: int, u=Depends(gerente), s=Depends(bd)):
-    s.delete(item_libre(s, u, iid)); s.commit()
+    borrar(s, item_libre(s, u, iid)); s.commit()
     return {"ok": True}
