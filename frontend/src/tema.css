@@ -1,19 +1,34 @@
-@import url("https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap");
-:root{--fondo:#e9ebee;--linea:#cfd4dc;--gris:#525c70}
-body{font-family:Barlow,"Segoe UI",system-ui,sans-serif;font-size:16px}
-h1,h2,h3,.kpi strong,.total,aside .marca{font-family:"Barlow Semi Condensed","Arial Narrow",sans-serif;line-height:1.2}
-h1{font-size:2rem}h2{font-size:1.35rem}h3{font-size:1.15rem}
-.kpi,article,.cuerpo ul li,details,.cuerpo main>form,section>form,.tabla{border-radius:6px}
-.kpi{border-top:4px solid var(--azul)}.kpi.principal{border-top-color:var(--naranja)}.kpi strong{font-size:2rem;font-variant-numeric:tabular-nums}
-button,input,select,textarea{border-radius:5px}
-button:not(.enlace):not(.ficha):hover:not(:disabled){filter:brightness(1.35)}
+/* Apariencia como la de RinoCost (barra arriba, diseño compacto), en verde en lugar de azul. */
+:root{--azul:#0f4d4a;--naranja:#0b7a70;--fondo:#f1f4f3;--linea:#d3e0dd;--gris:#55656f;--banda:#e2efec;--tinta:#1b2830}
+body{font:14px/1.4 "Segoe UI",system-ui,-apple-system,Arial,sans-serif;color:var(--tinta)}
+h1,h2,h3{line-height:1.2;letter-spacing:-.01em}
+h1{font-size:1.45rem;margin-bottom:12px}h2{font-size:1.2rem;margin:20px 0 8px}h3{font-size:1.02rem}
+button,input,select,textarea{border-radius:4px}
+button{padding:7px 13px}input,select,textarea{padding:7px 9px;border-color:var(--linea)}
+button:not(.enlace):not(.ficha):hover:not(:disabled){filter:brightness(1.15)}
+.enlace{color:var(--naranja)}
+.kpi,article,.cuerpo ul li,details,.cuerpo main>form,section>form,.tabla,fieldset{border-radius:6px;padding:10px 12px}
+.tabla{padding:0}
+.kpi{border-top:3px solid var(--naranja)}.kpi.principal{background:var(--azul);border-color:#9ff0e2}.kpi.principal small{color:#cdebe6}
+.kpi strong{font-size:1.4rem;font-variant-numeric:tabular-nums}
+th{background:var(--banda);color:var(--gris);font-size:.82rem}th,td{padding:6px 10px}td{font-variant-numeric:tabular-nums}
 .pestanas button{border-radius:0}
-.cuerpo>header{border-bottom:3px solid var(--azul)}
-th{background:var(--azul);color:#fff}td{font-variant-numeric:tabular-nums}tbody tr:nth-child(even){background:#f5f6f8}
-/* barra de avance con marcas de wincha */
-.barra>i{position:relative;height:14px;border-radius:2px;background:#dfe2e8}
-.barra>i::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#02225570 calc(10% - 1px) 10%)}
-.cuerpo ol.pasos{display:flex;gap:4px;list-style:none;padding:0;margin:10px 0}
-.pasos li{flex:1;border-top:6px solid var(--linea);padding-top:4px;font-size:.8rem;color:var(--gris)}
-.pasos li.hecho{border-color:var(--azul)}.pasos li[aria-current]{border-color:var(--naranja);color:var(--azul);font-weight:700}
+.barra>i{height:8px;background:var(--banda)}
+.cuerpo ol.pasos{display:flex;gap:4px;list-style:none;padding:0;margin:8px 0}
+.pasos li{flex:1;border-top:4px solid var(--linea);padding-top:4px;font-size:.78rem;color:var(--gris)}
+.pasos li.hecho{border-color:var(--naranja)}.pasos li[aria-current]{border-color:var(--azul);color:var(--azul);font-weight:700}
 .acciones>select,.acciones>input{min-width:0}
+.cuerpo>header{background:var(--banda);border-bottom:1px solid var(--linea)}
+.velo{background:#0f2e2c99}
+aside .marca strong span,aside button[aria-current=page] svg{color:#9ff0e2}
+@media(min-width:761px){
+.app{display:block}
+aside{display:flex;align-items:center;gap:18px;width:auto;height:auto;top:0;padding:0 18px;z-index:10}
+.marca{display:flex;align-items:center;gap:8px;margin:0;font-size:1.15rem}.marca img{width:52px;border-radius:5px;padding:2px}
+aside nav{flex-direction:row;flex-wrap:wrap;gap:2px}
+aside button{gap:6px;padding:12px 11px;border-radius:0;border-left:0;border-bottom:3px solid transparent}
+aside button[aria-current=page]{border-bottom-color:#9ff0e2}
+aside svg{width:16px;height:16px}
+.globo{margin-left:2px}
+main{padding:16px 22px 56px}
+}
