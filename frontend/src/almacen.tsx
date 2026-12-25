@@ -33,7 +33,10 @@ export default function Almacen({ yo, obras }: { yo: any; obras: any[] }) {
       <div className="kpis">{[["Productos", c.productos.length], ["Categorías", c.categorias.length], ["Almacenes", d.almacenes.length], ["Bajo el mínimo", bajos]].map(([t, v]) => <div className="kpi" key={t as string}><small>{t}</small><strong>{v}</strong></div>)}</div>
       <div className="acciones izq">
         {listo && rol !== "almacenero" && mov("+ Compra", "compra", [["total", "Importe total (Bs)", "number"], ...(jefe ? [["cuenta_id", "Pagado con", [["", "Mi fondo"], ...op(cuentas)]] as Campo] : [])])}
+        {listo && jefe && mov("+ Compra a crédito", "credito", [["total", "Importe total (Bs)", "number"], ["acreedor", "Proveedor"], ["vence", "Vence", "date"]])}
         {listo && rol !== "comprador" && <>
+          {mov("Devolución de obra", "devolucion", [["item_id", "Ítem", [["", "Sin ítem"], ...op(d.items)]], ["proyecto_id", "Obra (si no eliges ítem)", [["", "Ninguna"], ...op(obras)]]])}
+          {(jefe || rol === "almacenero") && <Modal titulo="Inventario físico" campos={[base[0], base[1], ["cantidad", "Cantidad contada", "number"], ["nota", "Motivo o quién contó"]]} enviar={enviar("almacen/movimientos", { tipo: "conteo" })} />}
           {mov("Consumo en obra", "consumo", [["item_id", "Ítem", [["", "Sin ítem"], ...op(d.items)]], ["proyecto_id", "Obra (si no eliges ítem)", [["", "Ninguna"], ...op(obras)]]])}
           {mov("Traslado", "traslado", [["destino_id", "Almacén de destino", op(d.almacenes)]])}
           {mov("Baja por daño", "baja", [])}
@@ -51,7 +54,7 @@ export default function Almacen({ yo, obras }: { yo: any; obras: any[] }) {
       {tab === "Existencias" && tabla(["Producto", "Almacén", "Cantidad", "Valor"], d.stock.filter((x: any) => ve(x.producto)).map((x: any) =>
         <tr key={x.almacen + x.producto}><td>{x.producto}</td><td>{x.almacen}</td><td>{x.cantidad} {x.unidad}</td><td>{x.valor === null ? "" : bs(x.valor)}</td></tr>))}
       {tab === "Movimientos" && tabla(["Tipo", "Producto", "Cantidad", "Almacén", ""], d.movimientos.map((m: any) =>
-        <tr key={m.id}><td>{m.tipo}</td><td>{m.producto}</td><td>{m.cantidad}</td><td>{m.almacen}</td><td>{gerente && m.tipo !== "compra" && <button className="enlace" onClick={quitar(`almacen/movimientos/${m.id}/anular`, "POST")}>Anular</button>}</td></tr>))}
+        <tr key={m.id}><td>{m.tipo}{m.nota && <><br /><small>{m.nota}</small></>}</td><td>{m.producto}</td><td>{m.cantidad}</td><td>{m.almacen}</td><td>{gerente && m.tipo !== "compra" && <button className="enlace" onClick={quitar(`almacen/movimientos/${m.id}/anular`, "POST")}>Anular</button>}</td></tr>))}
       {tab === "Categorías" && <>{edita && <Modal titulo="+ Nueva categoría" campos={[["nombre", "Nombre"]]} enviar={enviar("catalogo/categorias")} />}
         {tabla(["Categoría", ""], c.categorias.map((x: any) => <tr key={x.id}><td>{x.nombre}</td><td>{edita && <button className="enlace" onClick={quitar(`catalogo/categorias/${x.id}`)}>Eliminar</button>}</td></tr>))}</>}
       {tab === "Almacenes" && <>{gerente && <Modal titulo="+ Nuevo almacén" campos={[["nombre", "Nombre"]]} enviar={enviar("almacen/almacenes")} />}

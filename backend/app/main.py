@@ -13,7 +13,8 @@ Rol = Literal["gerente", "administrador", "residente", "comprador", "almacenero"
 
 @asynccontextmanager
 async def vida(_):
-    Base.metadata.create_all(engine)
+    if os.getenv("AUTO_CREATE_DB", "1") == "1":  # en el servidor: 0, y manda Alembic
+        Base.metadata.create_all(engine)
     yield
 
 app = FastAPI(title="RinoGest", lifespan=vida)
@@ -99,6 +100,8 @@ def propio(s, u, pid) -> Proyecto:
 
 @app.post("/api/registro")
 def registro(d: Registro, s=Depends(bd)):
+    if os.getenv("REGISTRO_ABIERTO", "1") != "1":
+        raise HTTPException(403, "El registro está cerrado. Pide tu usuario al gerente.")
     org = Organizacion(nombre=d.empresa, plan=os.getenv("PLAN_INICIAL", "gratuito")); s.add(org); s.flush()
     return abrir(s, crear_usuario(s, org.id, d, "gerente"))
 

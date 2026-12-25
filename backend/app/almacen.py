@@ -10,7 +10,7 @@ from .main import actual, bd, gerente, propio, visibles
 from .presupuesto import ItemInfo
 from .planillas import vigente
 from .personal import costo_personal
-from .dinero import Cuenta, Movimiento, bloquear, mio, revisar_saldo
+from .dinero import Cuenta, Deuda, Movimiento, bloquear, mio, revisar_saldo
 
 TOPES = {"gratuito": 1, "profesional": 3, "empresa": 10, "corporativo": 30}
 
@@ -53,7 +53,23 @@ class Avance(Base):
     nota: Mapped[str] = col(String(250))
     creado_por: Mapped[int] = col(ForeignKey("usuario.id"))
 
+class Extra(Base):
+    """Dato adicional de un movimiento: deuda de una compra a crédito o nota de un conteo."""
+    __tablename__ = "stock_extra"
+    stock_id: Mapped[int] = col(ForeignKey("movimiento_stock.id"), primary_key=True)
+    deuda_id: Mapped[int | None] = col(ForeignKey("deuda.id"))
+    nota: Mapped[str] = col(String(250), default="")
+
 rutas = APIRouter(prefix="/api")
+
+def usado(s, org, producto, proyecto, item):
+    """Cantidad y costo consumidos en la obra o ítem, descontando devoluciones."""
+    c, v = Decimal(0), Decimal(0)
+    for m in vigentes(s, org):
+        if (m.producto_id, m.proyecto_id, m.item_id) == (producto, proyecto, item) and m.tipo in ("consumo", "devolucion"):
+            signo = 1 if m.tipo == "consumo" else -1
+            c += signo * m.cantidad; v += signo * m.costo
+    return c, v
 
 def vigentes(s, org):
     q = select(Stock).outerjoin(Movimiento, Stock.dinero_id == Movimiento.id).where(
@@ -83,11 +99,14 @@ class NuevoProducto(NuevoAlmacen):
     unidad: str = Field(min_length=1)
 
 class NuevoStock(BaseModel):
-    tipo: Literal["compra", "consumo", "traslado", "baja"]
+    tipo: Literal["compra", "credito", "consumo", "devolucion", "traslado", "baja", "conteo"]
     producto_id: int
     almacen_id: int
     destino_id: int | None = None
-    cantidad: Decimal = Field(gt=0, max_digits=14, decimal_places=4)
+    cantidad: Decimal = Field(ge=0, max_digits=14, decimal_places=4)
+    acreedor: str | None = None
+    vence: date | None = None
+    nota: str | None = Field(None, max_length=250)
     total: Decimal | None = Field(None, gt=0, max_digits=14, decimal_places=2)
     cuenta_id: int | None = None
     proyecto_id: int | None = None
@@ -115,7 +134,8 @@ def resumen(u=Depends(actual), s=Depends(bd)):
         "stock": [{"almacen": alm[a], "producto": pro[p].nombre, "unidad": pro[p].unidad, "cantidad": float(c),
                    "valor": float(v) if ver else None} for (a, p), (c, v) in existencias(movs).items() if c],
         "movimientos": [{"id": m.id, "tipo": m.tipo, "producto": pro[m.producto_id].nombre, "cantidad": float(m.cantidad),
-                         "almacen": alm[m.origen_id or m.destino_id]} for m in reversed(movs)],
+                         "almacen": alm[m.origen_id or m.destino_id],
+                         "nota": getattr(s.get(Extra, m.id), "nota", "")} for m in reversed(movs)],
     }
 
 @rutas.post("/almacen/almacenes")
@@ -135,16 +155,31 @@ def nuevo_producto(d: NuevoProducto, u=Depends(actual), s=Depends(bd)):
 @rutas.post("/almacen/movimientos")
 def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
     bloquear(s, u)
-    permitir(u, "residente", "comprador" if d.tipo == "compra" else "almacenero")
+    if d.tipo == "credito":
+        permitir(u)
+    else:
+        permitir(u, "residente", "comprador" if d.tipo == "compra" else "almacenero")
+    if d.tipo == "conteo" and u.rol == "residente":
+        raise HTTPException(403, "Tu rol no puede hacer esto.")
+    if d.tipo != "conteo" and not d.cantidad:
+        raise HTTPException(400, "La cantidad debe ser mayor que cero.")
     p = mio(s, Producto, d.producto_id, u.org_id)
     a = mio(s, Almacen, d.almacen_id, u.org_id)
     m = Stock(org_id=u.org_id, creado_por=u.id, tipo=d.tipo, producto_id=p.id, cantidad=d.cantidad)
-    if d.tipo == "compra":
+    extra = None
+    if d.tipo in ("compra", "credito"):
         from .pedidos import exigido
         if exigido(s, u):
             raise HTTPException(409, "Tu empresa compra por pedido. Créalo en la sección Pedidos.")
         if not d.total:
             raise HTTPException(400, "Indica el importe total.")
+    if d.tipo == "credito":
+        if not (d.acreedor or "").strip() or not d.vence:
+            raise HTTPException(400, "Indica el proveedor y la fecha de vencimiento.")
+        deuda = Deuda(org_id=u.org_id, acreedor=d.acreedor.strip()[:150], total=d.total, vence=d.vence)
+        s.add(deuda); s.flush()
+        m.destino_id, m.costo, extra = a.id, d.total, Extra(deuda_id=deuda.id)
+    elif d.tipo == "compra":
         g = Movimiento(org_id=u.org_id, creado_por=u.id, tipo="gasto", monto=d.total, concepto=f"Compra: {p.nombre}"[:250])
         if d.cuenta_id:
             permitir(u)
@@ -157,6 +192,31 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
             revisar_saldo(s, g)
         s.add(g); s.flush()
         m.destino_id, m.costo, m.dinero_id = a.id, d.total, g.id
+    elif d.tipo == "devolucion":
+        item = s.get(Item, d.item_id) if d.item_id else None
+        pid = item.proyecto_id if item else d.proyecto_id
+        if not pid or (d.item_id and not item):
+            raise HTTPException(400, "Elige la obra o el ítem de donde vuelve.")
+        propio(s, u, pid)
+        c, v = usado(s, u.org_id, p.id, pid, d.item_id)
+        if d.cantidad > c:
+            raise HTTPException(400, f"Ahí solo quedan {float(c):g} {p.unidad} consumidos.")
+        m.destino_id, m.proyecto_id, m.item_id = a.id, pid, d.item_id
+        m.costo = v if d.cantidad == c else (v * d.cantidad / c).quantize(Decimal("0.01"))
+    elif d.tipo == "conteo":
+        if not (d.nota or "").strip():
+            raise HTTPException(400, "Escribe el motivo o quién contó.")
+        hay, valor = existencias(vigentes(s, u.org_id)).get((a.id, p.id), (Decimal(0), Decimal(0)))
+        dif = d.cantidad - hay
+        if not dif:
+            raise HTTPException(400, "El conteo coincide con el sistema. No hay nada que ajustar.")
+        m.cantidad = abs(dif)
+        m.costo = valor if not d.cantidad else (valor * abs(dif) / hay).quantize(Decimal("0.01")) if hay else Decimal(0)
+        if dif > 0:
+            m.destino_id = a.id
+        else:
+            m.origen_id = a.id
+        extra = Extra(nota=f"Contado {float(d.cantidad):g}, había {float(hay):g}. {d.nota.strip()}"[:250])
     else:
         hay, valor = existencias(vigentes(s, u.org_id)).get((a.id, p.id), (Decimal(0), Decimal(0)))
         if d.cantidad > hay:
@@ -175,7 +235,10 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
             if not pid:
                 raise HTTPException(400, "Elige la obra o el ítem donde se usó.")
             m.proyecto_id, m.item_id = propio(s, u, pid).id, d.item_id
-    s.add(m); s.commit()
+    s.add(m); s.flush()
+    if extra:
+        extra.stock_id = m.id; s.add(extra)
+    s.commit()
     return {"ok": True}
 
 @rutas.post("/almacen/movimientos/{mid}/anular")
@@ -187,6 +250,13 @@ def anular(mid: int, u=Depends(gerente), s=Depends(bd)):
     if m.tipo == "compra":
         raise HTTPException(409, "Una compra se anula desde Dinero.")
     revisar_anulacion(s, u.org_id, m)
+    if m.tipo == "consumo" and usado(s, u.org_id, m.producto_id, m.proyecto_id, m.item_id)[0] < m.cantidad:
+        raise HTTPException(409, "Parte de ese material ya se devolvió. Anula primero la devolución.")
+    if m.tipo == "credito":
+        x = s.get(Extra, m.id)
+        if s.scalar(select(Movimiento).where(Movimiento.deuda_id == x.deuda_id, Movimiento.estado.in_(["aprobado", "pendiente"])).limit(1)):
+            raise HTTPException(409, "Esa deuda ya tiene pagos. Anúlalos primero en Dinero.")
+        s.get(Deuda, x.deuda_id).total = 0
     m.anulado = True; s.commit()
     return {"ok": True}
 
@@ -201,7 +271,8 @@ def ver_avance(pid: int, u=Depends(actual), s=Depends(bd)):
     propio(s, u, pid)
     if u.rol not in ("gerente", "administrador", "residente"):
         raise HTTPException(403, "Tu rol no ve el avance.")
-    consumos = [m for m in vigentes(s, u.org_id) if m.tipo == "consumo" and m.proyecto_id == pid]
+    consumos = [m for m in vigentes(s, u.org_id) if m.tipo in ("consumo", "devolucion") and m.proyecto_id == pid]
+    neto = lambda m: m.costo if m.tipo == "consumo" else -m.costo
     directos = sum((x.monto for x in s.scalars(select(Movimiento).where(
         Movimiento.proyecto_id == pid, Movimiento.tipo == "gasto", Movimiento.estado == "aprobado"))), Decimal(0))
     filas, total, ejecutado = [], Decimal(0), Decimal(0)
@@ -216,8 +287,8 @@ def ver_avance(pid: int, u=Depends(actual), s=Depends(bd)):
         else:
             sin_costo = True
         filas.append({"id": i.id, "descripcion": i.descripcion, "unidad": i.unidad, "cantidad": float(cant),
-                      "ejecutado": float(hecho), "material": float(sum((m.costo for m in consumos if m.item_id == i.id), Decimal(0)))})
-    gastado = costo_personal(s, pid) + directos + sum((m.costo for m in consumos), Decimal(0))
+                      "ejecutado": float(hecho), "material": float(sum((neto(m) for m in consumos if m.item_id == i.id), Decimal(0)))})
+    gastado = costo_personal(s, pid) + directos + sum((neto(m) for m in consumos), Decimal(0))
     # con costo en todos los ítems se compara costo contra costo; si no, contra el precio de venta
     base = previsto if previsto and not sin_costo else total
     return {"items": filas, "gastado": float(gastado), "base": "costo" if previsto and not sin_costo else "venta",

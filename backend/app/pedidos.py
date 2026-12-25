@@ -13,8 +13,8 @@ from sqlalchemy import ForeignKey, Numeric, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column as col
 from .db import Base, Organizacion, Usuario, UsuarioBaja, ahora
 from .main import actual, bd, gerente, propio, visibles, JEFES
-from .dinero import Cuenta, Movimiento, bloquear, mio, revisar_saldo
-from .almacen import Almacen, Producto, Stock
+from .dinero import Cuenta, Movimiento, bloquear, mio, revisar_saldo, saldo_fondo, todos
+from .almacen import Almacen, Producto, Stock, revisar_anulacion
 from .finanzas import Detalle, Proveedor
 
 class Flujo(Base):
@@ -152,6 +152,8 @@ def acciones(s, u, p, lineas):
     e, (c, aprob) = estado(s, p, lineas), pasos(p, lineas)
     jefe, ger, r = u.rol in JEFES, u.rol == "gerente", []
     mio_ = p.solicitante_id == u.id
+    if ger and any(x["recibido"] for x in lineas):
+        r.append("anular_recepcion")
     if e in ("rechazado", "anulado", "cerrado", "completado"):
         return r
     # quien pide no aprueba su propio pedido, salvo el gerente (queda en el historial)
@@ -180,8 +182,14 @@ def vista(s, u, p, nombres, obras):
     productos = {x["l"].producto_id: s.get(Producto, x["l"].producto_id) for x in lineas}
     e = estado(s, p, lineas)
     hacer = acciones(s, u, p, lineas)
+    aviso = ""
+    if precios and p.cierre and valido(s, p.entrega_id, ("aprobado",)):
+        m = s.get(Movimiento, p.entrega_id)
+        resto = min(m.monto - sum((x["gastado"] for x in lineas), CERO), saldo_fondo(m.persona_id, todos(s, p.org_id)))
+        if resto > 0:
+            aviso = f"Por devolver: Bs {resto:.2f}, en el fondo de {nombres.get(m.persona_id)}."
     return {
-        "id": p.id, "obra": obras.get(p.proyecto_id, ""), "proyecto_id": p.proyecto_id, "nota": p.nota, "para": p.para, "urgente": p.urgente,
+        "aviso": aviso, "id": p.id, "obra": obras.get(p.proyecto_id, ""), "proyecto_id": p.proyecto_id, "nota": p.nota, "para": p.para, "urgente": p.urgente,
         "solicitante": nombres.get(p.solicitante_id), "fecha": p.creado_en.date(), "estado": e, "acciones": hacer,
         "me_toca": any(a in hacer for a in ("aprobar", "entregar", "comprar", "recibir", "reenviar")),
         "paso": f"Aprueba: {aprob[p.aprobados].rol}" if p.aprobados < len(aprob) and e in ("aprobacion", "regularizar") else
@@ -299,13 +307,21 @@ class Decision(BaseModel):
     nota: str = Field("", max_length=250)
 
 @rutas.post("/{pid}/decidir/{accion}")
-def decidir(pid: int, accion: Literal["aprobar", "observar", "rechazar", "sin_entrega", "anular", "cerrar"], d: Decision, u=Depends(actual), s=Depends(bd)):
+def decidir(pid: int, accion: Literal["aprobar", "observar", "rechazar", "sin_entrega", "anular", "cerrar", "anular_recepcion"], d: Decision, u=Depends(actual), s=Depends(bd)):
     p, lineas = mi_pedido(s, u, pid, accion)
-    if accion in ("observar", "rechazar", "anular", "cerrar") and len(d.nota.strip()) < 3:
+    if accion in ("observar", "rechazar", "anular", "cerrar", "anular_recepcion") and len(d.nota.strip()) < 3:
         raise HTTPException(400, "Escribe el motivo.")
     if accion == "aprobar":
         p.aprobados += 1
         texto = "Aprobó" + (" su propio pedido" if p.solicitante_id == u.id else "")
+    elif accion == "anular_recepcion":
+        for x in lineas:
+            for c, _, _ in x["compras"]:
+                for r in s.scalars(select(Recepcion).where(Recepcion.compra_id == c.id)):
+                    st = s.get(Stock, r.stock_id)
+                    if not st.anulado:
+                        revisar_anulacion(s, u.org_id, st); st.anulado = True
+        texto = "Anuló la recepción"
     elif accion == "observar":
         p.observado, texto = True, "Observó"
     elif accion == "sin_entrega":
@@ -355,7 +371,10 @@ def comprar(pid: int, d: Comprar, u=Depends(actual), s=Depends(bd)):
     total = sum((i.total for i in d.items), CERO)
     tope = estimado(lineas)
     c, aprob = pasos(p, lineas)
-    if u.rol != "gerente" and aprob and not p.urgente and tope and total + sum((x["gastado"] for x in lineas), CERO) > tope * TOLERANCIA:
+    real = total + sum((x["gastado"] for x in lineas), CERO)
+    if u.rol != "gerente" and not p.urgente and any(real >= a.desde and a not in aprob for a in c.aprobaciones):
+        raise HTTPException(409, "El gasto real llega a un monto que exige otra aprobación. La debe registrar el gerente.")
+    if u.rol != "gerente" and c.aprobaciones and not p.urgente and tope and real > tope * TOLERANCIA:
         raise HTTPException(409, f"La compra supera en más de 10 % lo aprobado (Bs {tope:.2f}). La debe registrar el gerente.")
     g = Movimiento(org_id=u.org_id, creado_por=u.id, tipo="gasto", monto=total, concepto=f"Compra del pedido {p.id}")
     if d.cuenta_id:

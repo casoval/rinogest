@@ -1,0 +1,12 @@
+[Unit]
+Description=RinoGest API
+After=network.target postgresql.service
+[Service]
+User=rinogest
+WorkingDirectory=/opt/rinogest/app/backend
+EnvironmentFile=/opt/rinogest/app/backend/.env
+ExecStart=/opt/rinogest/app/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8011 --workers 1
+Restart=always
+MemoryMax=500M
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./estilo.css";
+import "./tema.css";
 import { api, Campo, Formulario, Modal } from "./comun";
 import Equipo from "./equipo";
 import Pedidos from "./pedidos";

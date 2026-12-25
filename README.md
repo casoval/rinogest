@@ -24,3 +24,13 @@ v11
 v12
 - Pedidos y compras: pedido, aprobaciones configurables (por monto en el plan Empresa), entrega de dinero, compra y recepción parcial.
 - El material entra al almacén al recibirlo. Camino urgente con regularización posterior.
+
+v13
+- El gasto real respeta los montos de aprobación. Aviso de dinero por devolver. Anular recepción antes de rechazar una compra.
+- Diseño nuevo (frontend/src/tema.css).
+
+v14
+- Compra a crédito, devolución de obra e inventario físico (en Almacén).
+
+v15
+- Migraciones con Alembic y despliegue en VPS: tools/deploy/DESPLIEGUE.md.

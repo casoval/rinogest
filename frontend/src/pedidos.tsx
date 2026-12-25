@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, bs } from "./comun";
 
+const PASOS = [["aprobacion", "Aprobación"], ["dinero", "Dinero"], ["compra", "Compra"], ["recepcion", "Recepción"]];
+function Pasos({ estado }: { estado: string }) {
+  const n = estado === "completado" ? 4 : PASOS.findIndex(([k]) => k === estado);
+  if (n < 0) return null;
+  return <ol className="pasos">{PASOS.map(([k, t], i) => <li key={k} className={i < n ? "hecho" : ""} aria-current={i === n ? "step" : undefined}>{t}</li>)}</ol>;
+}
 const NOMBRE: Record<string, string> = { aprobacion: "Por aprobar", observado: "Observado", dinero: "Falta entregar dinero", compra: "Por comprar", recepcion: "Por recibir", regularizar: "Por regularizar", completado: "Completado", rechazado: "Rechazado", anulado: "Anulado", cerrado: "Cerrado con faltantes" };
 const COLOR: Record<string, string> = { observado: "#a65300", regularizar: "#b00020", rechazado: "#b00020", anulado: "#5a6785", cerrado: "#a65300", completado: "#146c2e" };
 const op = (l: any[]) => l.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>);
@@ -131,7 +137,7 @@ export default function Pedidos({ yo, cambio }: { yo: any; cambio: () => void })
     if (nota === null || (!pide && !confirm("¿Confirmas?"))) return;
     try { await enviar(`pedidos/${p.id}/decidir/${accion}`, { nota }); } catch (e: any) { setError(e.message); }
   };
-  const BOTON: Record<string, string> = { aprobar: "Aprobar", entregar: "Entregar dinero", comprar: "Registrar compra", recibir: "Recibir", reenviar: "Corregir y reenviar", observar: "Observar", rechazar: "Rechazar", sin_entrega: "Ya tiene dinero", anular: "Anular", cerrar: "Cerrar con faltantes" };
+  const BOTON: Record<string, string> = { aprobar: "Aprobar", entregar: "Entregar dinero", comprar: "Registrar compra", recibir: "Recibir", reenviar: "Corregir y reenviar", observar: "Observar", rechazar: "Rechazar", sin_entrega: "Ya tiene dinero", anular: "Anular", cerrar: "Cerrar con faltantes", anular_recepcion: "Anular recepción" };
   const ENLACE = ["observar", "rechazar", "sin_entrega", "anular", "cerrar"];
   return (
     <>
@@ -143,6 +149,8 @@ export default function Pedidos({ yo, cambio }: { yo: any; cambio: () => void })
         {(actual === "Todos" ? d.pedidos : mios).map((p: any) => <article key={p.id} className="pedido">
           <header><h3>Pedido {p.id}: {p.nota}</h3><span className="estado" style={{ background: COLOR[p.estado] || "#022255" }}>{NOMBRE[p.estado]}</span></header>
           <p><small>{p.obra}. Pidió {p.solicitante} el {p.fecha}{p.para && `, para el ${p.para}`}{p.urgente && ". URGENTE"}{p.paso && `. ${p.paso}`}</small></p>
+          <Pasos estado={p.estado} />
+          {p.aviso && <p className="aviso">{p.aviso}</p>}
           <div className="tabla"><table><thead><tr><th>Producto</th><th>Pedido</th><th>Comprado</th><th>Recibido</th>{p.estimado !== null && <th>Estimado</th>}</tr></thead>
             <tbody>{p.lineas.map((l: any) => <tr key={l.id}><td>{l.producto}</td><td>{l.cantidad} {l.unidad}</td><td>{l.comprado}</td><td>{l.recibido}</td>{p.estimado !== null && <td>{l.precio ? bs(l.cantidad * l.precio) : ""}</td>}</tr>)}</tbody></table></div>
           {p.gastado > 0 && <p>Pagado: <strong>{bs(p.gastado)}</strong></p>}

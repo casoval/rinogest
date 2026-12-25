@@ -185,7 +185,10 @@ def resolver(mid: int, accion: Literal["aprobar", "rechazar", "anular"], u=Depen
         revisar_retiro(s, m)
     if accion != "aprobar":
         from .almacen import Stock, revisar_anulacion
-        for x in s.scalars(select(Stock).where(Stock.dinero_id == m.id)):
+        from .pedidos import Recepcion
+        for x in s.scalars(select(Stock).where(Stock.dinero_id == m.id, Stock.anulado.is_(False))):
+            if s.scalar(select(Recepcion).where(Recepcion.stock_id == x.id).limit(1)):
+                raise HTTPException(409, "Ese material ya se recibió. Primero anula la recepción en Pedidos.")
             revisar_anulacion(s, u.org_id, x)
     if accion == "anular" and m.tipo == "adelanto":
         from .personal import Adelanto, Trabajador, pendientes

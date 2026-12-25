@@ -1,0 +1,19 @@
+@import url("https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap");
+:root{--fondo:#e9ebee;--linea:#cfd4dc;--gris:#525c70}
+body{font-family:Barlow,"Segoe UI",system-ui,sans-serif;font-size:16px}
+h1,h2,h3,.kpi strong,.total,aside .marca{font-family:"Barlow Semi Condensed","Arial Narrow",sans-serif;line-height:1.2}
+h1{font-size:2rem}h2{font-size:1.35rem}h3{font-size:1.15rem}
+.kpi,article,.cuerpo ul li,details,.cuerpo main>form,section>form,.tabla{border-radius:6px}
+.kpi{border-top:4px solid var(--azul)}.kpi.principal{border-top-color:var(--naranja)}.kpi strong{font-size:2rem;font-variant-numeric:tabular-nums}
+button,input,select,textarea{border-radius:5px}
+button:not(.enlace):not(.ficha):hover:not(:disabled){filter:brightness(1.35)}
+.pestanas button{border-radius:0}
+.cuerpo>header{border-bottom:3px solid var(--azul)}
+th{background:var(--azul);color:#fff}td{font-variant-numeric:tabular-nums}tbody tr:nth-child(even){background:#f5f6f8}
+/* barra de avance con marcas de wincha */
+.barra>i{position:relative;height:14px;border-radius:2px;background:#dfe2e8}
+.barra>i::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#02225570 calc(10% - 1px) 10%)}
+.cuerpo ol.pasos{display:flex;gap:4px;list-style:none;padding:0;margin:10px 0}
+.pasos li{flex:1;border-top:6px solid var(--linea);padding-top:4px;font-size:.8rem;color:var(--gris)}
+.pasos li.hecho{border-color:var(--azul)}.pasos li[aria-current]{border-color:var(--naranja);color:var(--azul);font-weight:700}
+.acciones>select,.acciones>input{min-width:0}
