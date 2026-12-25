@@ -1,0 +1,32 @@
+/* Portada: misma estructura que la de RinoCost, con verde azulado en lugar de naranja. */
+.pt{--verde:#0b7a70;--suave:#e3f5f2;background:#fff}
+.pt main{max-width:none;margin:0;padding:0}
+.pt-caja{max-width:1120px;margin:auto;padding-inline:20px}
+.pt-hero{padding:56px 0;background:linear-gradient(180deg,var(--suave),#fff);border-top:6px solid var(--verde)}
+.pt-rejilla{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:40px;align-items:center}
+.pt-marca{display:flex;align-items:center;gap:14px;margin-bottom:24px;font:700 2.3rem/1 "Barlow Semi Condensed","Arial Narrow",sans-serif}
+.pt-marca img{width:130px;background:#fff;border-radius:14px;padding:6px}
+.pt-marca span{color:var(--verde)}
+.pt-hero h1{font-size:clamp(2rem,4.5vw,3.1rem);max-width:18ch;margin:0 0 14px}
+.pt-hero p{font-size:1.15rem;color:var(--gris);max-width:52ch}
+.pt-tarjeta{background:#fff;border:1px solid var(--linea);border-radius:10px;padding:26px 24px;box-shadow:0 6px 24px #02225514}
+.pt-tarjeta h2{margin:0 0 8px;text-align:center}
+.pt-tarjeta form{display:grid;gap:10px;margin:0;border:0;padding:0;background:none}
+.pt-tarjeta label{display:grid;gap:4px;min-width:0}
+.pt-clave{display:flex;gap:8px}
+.pt-clave input{min-width:0;flex:1}
+.pt-clave button{background:#fff;color:var(--verde);border:1px solid var(--linea);padding:8px 10px;width:84px}
+.pt button.pt-entrar{background:var(--verde);margin-top:6px}
+.pt-hero .pt-ayuda{font-size:.9rem;text-align:center;margin:14px 0 0}
+.pt-hero .pt-error{font-size:.95rem;color:#b00020;background:#fdecee;border-radius:6px;padding:8px 10px;margin:0}
+.pt-seccion{padding-block:40px}
+.pt-seccion>h2{margin:0 0 20px;font-size:1.6rem}
+.pt h3{margin:0 0 4px}.pt li p{margin:0;color:var(--gris)}
+.pt-beneficios{list-style:none;padding:0;margin:0;display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.pt-beneficios li{border:1px solid var(--linea);border-left:5px solid var(--verde);border-radius:8px;padding:16px 18px}
+.pt-franja{background:var(--fondo);border-block:1px solid var(--linea)}
+.pt-pasos{list-style:none;padding:0;margin:0;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));counter-reset:paso}
+.pt-pasos li{counter-increment:paso;border-top:6px solid var(--verde);padding-top:10px}
+.pt-pasos h3::before{content:counter(paso) ". ";color:var(--verde)}
+.pt-pie{padding-block:20px;color:var(--gris)}.pt-pie a{color:var(--verde)}
+@media (max-width:860px){.pt-rejilla{grid-template-columns:minmax(0,1fr)}.pt-hero{padding:32px 0}}

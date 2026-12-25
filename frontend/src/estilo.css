@@ -1,4 +1,4 @@
-:root{--azul:#022255;--naranja:#ff7a00;--fondo:#eef1f7;--linea:#d8dfec;--gris:#5a6785}
+:root{--azul:#022255;--naranja:#0f9d8f;--fondo:#eef1f7;--linea:#d8dfec;--gris:#5a6785}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--azul);background:var(--fondo)}
 h1{font-size:1.7rem;margin:0 0 18px}h2{font-size:1.15rem;margin:28px 0 10px}h3{font-size:1rem;margin:0}
@@ -25,7 +25,7 @@ article header{display:flex;justify-content:space-between;align-items:center;gap
 .barra{display:grid;grid-template-columns:1fr auto;margin:8px 0}.barra>i{grid-column:1/-1;height:10px;border-radius:99px;background:var(--fondo);overflow:hidden}
 .barra i i{display:block;height:100%}.fisico{background:var(--naranja)}.gasto{background:var(--azul)}
 dl{display:grid;grid-template-columns:1fr auto;gap:4px;margin:14px 0 0}dt{color:var(--gris)}dd{margin:0;text-align:right;font-weight:600}
-.aviso{margin:8px 0 0;padding:6px 10px;background:#fff3e6;border-radius:8px;font-size:.88rem}
+.aviso{margin:8px 0 0;padding:6px 10px;background:#e3f5f2;border-radius:8px;font-size:.88rem}
 ul{padding:0;list-style:none}.vacio{padding:24px;border:2px dashed var(--linea);border-radius:12px;text-align:center}
 details{margin:10px 0}summary{cursor:pointer;font-weight:700}summary::marker{color:var(--naranja)}details[open] summary{margin-bottom:8px}
 .fichas{display:flex;flex-wrap:wrap;gap:10px}button.ficha{background:#fff;color:var(--azul);border:1px solid var(--linea);border-left:5px solid var(--naranja);padding:14px 20px}

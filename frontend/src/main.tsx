@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./estilo.css";
 import "./tema.css";
-import { api, Campo, Formulario, Modal } from "./comun";
+import { api, Modal } from "./comun";
 import Equipo from "./equipo";
 import Pedidos from "./pedidos";
 import Dinero from "./dinero";
@@ -11,22 +11,7 @@ import Obras from "./obras";
 import Personal from "./personal";
 import Agente from "./agente";
 import Panel from "./panel";
-
-function Acceso({ listo }: { listo: () => void }) {
-  const [nuevo, setNuevo] = useState(false);
-  const base: Campo[] = [["correo", "Correo", "email"], ["clave", "Contraseña (mínimo 8)", "password"]];
-  return (
-    <main className="acceso">
-      <img src="/logo.png" alt="" />
-      <h1>RINO<span>GEST</span></h1>
-      <p>Tu obra, siempre bajo control</p>
-      <Formulario key={String(nuevo)} boton={nuevo ? "Crear cuenta" : "Ingresar"}
-        campos={nuevo ? [["empresa", "Empresa"], ["nombre", "Tu nombre"], ...base] : base}
-        enviar={async (d) => { localStorage.setItem("token", (await api(nuevo ? "registro" : "ingreso", d)).token); listo(); }} />
-      <button className="enlace" onClick={() => setNuevo(!nuevo)}>{nuevo ? "Ya tengo cuenta" : "Crear cuenta gratis"}</button>
-    </main>
-  );
-}
+import Portada from "./portada";
 
 const ICONOS: Record<string, string> = {
   pedidos: "M7 18a2 2 0 100 4 2 2 0 000-4zm10 0a2 2 0 100 4 2 2 0 000-4zM1 2v2h3l3.6 7.6-1.3 2.4c-.7 1.3.3 3 1.7 3h11v-2H8l1.1-2h7.4a2 2 0 001.8-1l3.6-6.5L20.2 4H5.2L4.3 2z",
@@ -54,7 +39,7 @@ function App() {
     if (u.rol === "gerente" || u.rol === "administrador") setEquipo((await api("equipo")).filter((x: any) => x.activo));
   };
   useEffect(() => { if (dentro) cargar().then(() => contar()).catch(salir); }, [dentro]);
-  if (!dentro) return <Acceso listo={() => setDentro(true)} />;
+  if (!dentro) return <Portada listo={() => setDentro(true)} />;
   if (!yo) return <p className="cargando">Cargando…</p>;
   const gerente = yo.rol === "gerente";
   const jefe = gerente || yo.rol === "administrador";
