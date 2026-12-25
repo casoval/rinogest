@@ -24,6 +24,7 @@ class ProductoInfo(Base):
     categoria_id: Mapped[int | None] = col(ForeignKey("categoria.id"))
     codigo: Mapped[str] = col(String(40), default="")
     minimo: Mapped[Decimal] = col(Numeric(18, 4), default=0)
+    tipo: Mapped[str] = col(String(20), default="material", server_default="material")
 
 class ObraInfo(Base):
     __tablename__ = "obra_info"
@@ -49,6 +50,7 @@ class DatosProducto(Nombre):
     categoria_id: int | None = None
     codigo: str = Field("", max_length=40)
     minimo: Decimal = Field(0, ge=0)
+    tipo: Literal["material", "insumo", "epp", "herramienta", "equipo"] = "material"
 
 class DatosObra(Nombre):
     cliente: str = ""
@@ -70,7 +72,7 @@ def catalogo(u=Depends(actual), s=Depends(bd)):
         cant = sum((v[0] for (a, pid), v in stock.items() if pid == p.id), Decimal(0))
         cat = x.categoria_id if x else None
         productos.append({"id": p.id, "nombre": p.nombre, "unidad": p.unidad, "categoria_id": cat, "categoria": cats.get(cat, "Sin categoría"),
-                          "codigo": x.codigo if x else "", "minimo": float(x.minimo) if x else 0, "existencia": float(cant),
+                          "tipo": x.tipo if x else "material", "codigo": x.codigo if x else "", "minimo": float(x.minimo) if x else 0, "existencia": float(cant),
                           "bajo": bool(x and x.minimo and cant < x.minimo)})
     return {"categorias": [{"id": i, "nombre": n} for i, n in cats.items()], "productos": productos}
 
@@ -92,7 +94,7 @@ def guardar_producto(s, u, p, d):
         mio(s, Categoria, d.categoria_id, u.org_id)
     p.nombre, p.unidad = d.nombre, d.unidad
     s.add(p); s.flush()
-    s.merge(ProductoInfo(producto_id=p.id, categoria_id=d.categoria_id, codigo=d.codigo, minimo=d.minimo)); s.commit()
+    s.merge(ProductoInfo(producto_id=p.id, categoria_id=d.categoria_id, codigo=d.codigo, minimo=d.minimo, tipo=d.tipo)); s.commit()
     return {"ok": True}
 
 @rutas.post("/productos")

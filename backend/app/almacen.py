@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
@@ -60,6 +60,24 @@ class Extra(Base):
     deuda_id: Mapped[int | None] = col(ForeignKey("deuda.id"))
     nota: Mapped[str] = col(String(250), default="")
 
+class Vale(Base):
+    """Quién entrega o recibe y con qué documento."""
+    __tablename__ = "stock_vale"
+    stock_id: Mapped[int] = col(ForeignKey("movimiento_stock.id"), primary_key=True)
+    persona: Mapped[str] = col(String(100), default="")
+    documento: Mapped[str] = col(String(40), default="")
+
+RETORNABLES = ("herramienta", "equipo")
+
+def prestado(s, org, producto, persona):
+    """Cantidad y costo que esa persona todavía no devolvió."""
+    c, v = Decimal(0), Decimal(0)
+    for m in vigentes(s, org):
+        if m.producto_id == producto and m.tipo in ("prestamo", "retorno") and getattr(s.get(Vale, m.id), "persona", "").lower() == persona.lower():
+            signo = 1 if m.tipo == "prestamo" else -1
+            c += signo * m.cantidad; v += signo * m.costo
+    return c, v
+
 rutas = APIRouter(prefix="/api")
 
 def usado(s, org, producto, proyecto, item):
@@ -99,7 +117,9 @@ class NuevoProducto(NuevoAlmacen):
     unidad: str = Field(min_length=1)
 
 class NuevoStock(BaseModel):
-    tipo: Literal["compra", "credito", "consumo", "devolucion", "traslado", "baja", "conteo"]
+    tipo: Literal["compra", "credito", "consumo", "devolucion", "traslado", "baja", "conteo", "ingreso", "prestamo", "retorno"]
+    persona: str = Field("", max_length=100)
+    documento: str = Field("", max_length=40)
     producto_id: int
     almacen_id: int
     destino_id: int | None = None
@@ -133,10 +153,18 @@ def resumen(u=Depends(actual), s=Depends(bd)):
         "items": [{"id": i.id, "nombre": f"{obra}: {i.descripcion}"} for i, obra in items],
         "stock": [{"almacen": alm[a], "producto": pro[p].nombre, "unidad": pro[p].unidad, "cantidad": float(c),
                    "valor": float(v) if ver else None} for (a, p), (c, v) in existencias(movs).items() if c],
-        "movimientos": [{"id": m.id, "tipo": m.tipo, "producto": pro[m.producto_id].nombre, "cantidad": float(m.cantidad),
-                         "almacen": alm[m.origen_id or m.destino_id],
-                         "nota": getattr(s.get(Extra, m.id), "nota", "")} for m in reversed(movs)],
+        "movimientos": [fila(s, m, alm, pro, ver) for m in reversed(movs)],
     }
+
+def fila(s, m, alm, pro, ver):
+    v = s.get(Vale, m.id)
+    obra = s.get(Proyecto, m.proyecto_id) if m.proyecto_id else None
+    return {"id": m.id, "tipo": m.tipo, "producto_id": m.producto_id, "producto": pro[m.producto_id].nombre,
+            "cantidad": float(m.cantidad), "almacen": alm[m.origen_id or m.destino_id],
+            "origen": alm.get(m.origen_id, ""), "destino": alm.get(m.destino_id, ""),
+            "fecha": (m.creado_en - timedelta(hours=4)).date().isoformat(), "costo": float(m.costo) if ver else None,
+            "obra": obra.nombre if obra else "", "persona": v.persona if v else "", "documento": v.documento if v else "",
+            "nota": getattr(s.get(Extra, m.id), "nota", "")}
 
 @rutas.post("/almacen/almacenes")
 def nuevo_almacen(d: NuevoAlmacen, u=Depends(gerente), s=Depends(bd)):
@@ -155,7 +183,7 @@ def nuevo_producto(d: NuevoProducto, u=Depends(actual), s=Depends(bd)):
 @rutas.post("/almacen/movimientos")
 def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
     bloquear(s, u)
-    if d.tipo == "credito":
+    if d.tipo in ("credito", "ingreso"):
         permitir(u)
     else:
         permitir(u, "residente", "comprador" if d.tipo == "compra" else "almacenero")
@@ -167,6 +195,16 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
     a = mio(s, Almacen, d.almacen_id, u.org_id)
     m = Stock(org_id=u.org_id, creado_por=u.id, tipo=d.tipo, producto_id=p.id, cantidad=d.cantidad)
     extra = None
+    persona = d.persona.strip()
+    if d.tipo in ("prestamo", "retorno") and not persona:
+        raise HTTPException(400, "Indica quién recibe o devuelve.")
+    from .catalogo import ProductoInfo
+    info = s.get(ProductoInfo, p.id)
+    retornable = bool(info and info.tipo in RETORNABLES)
+    if d.tipo == "consumo" and retornable:
+        raise HTTPException(400, "Las herramientas y equipos no se consumen. Usa Préstamo.")
+    if d.tipo == "prestamo" and not retornable:
+        raise HTTPException(400, "Solo se prestan herramientas y equipos. Revisa el tipo del producto.")
     if d.tipo in ("compra", "credito"):
         from .pedidos import exigido
         if exigido(s, u):
@@ -203,6 +241,16 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
             raise HTTPException(400, f"Ahí solo quedan {float(c):g} {p.unidad} consumidos.")
         m.destino_id, m.proyecto_id, m.item_id = a.id, pid, d.item_id
         m.costo = v if d.cantidad == c else (v * d.cantidad / c).quantize(Decimal("0.01"))
+    elif d.tipo == "ingreso":
+        if not (d.nota or "").strip():
+            raise HTTPException(400, "Escribe el origen del ingreso (saldo inicial, donación, etc.).")
+        m.destino_id, m.costo, extra = a.id, d.total or Decimal(0), Extra(nota=d.nota.strip())
+    elif d.tipo == "retorno":
+        c, v = prestado(s, u.org_id, p.id, persona)
+        if d.cantidad > c:
+            raise HTTPException(400, f"{persona} solo debe {float(c):g} {p.unidad}.")
+        m.destino_id = a.id
+        m.costo = v if d.cantidad == c else (v * d.cantidad / c).quantize(Decimal("0.01"))
     elif d.tipo == "conteo":
         if not (d.nota or "").strip():
             raise HTTPException(400, "Escribe el motivo o quién contó.")
@@ -235,7 +283,10 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
             if not pid:
                 raise HTTPException(400, "Elige la obra o el ítem donde se usó.")
             m.proyecto_id, m.item_id = propio(s, u, pid).id, d.item_id
+    if d.nota and not extra and d.tipo not in ("compra", "credito"):
+        extra = Extra(nota=d.nota.strip())
     s.add(m); s.flush()
+    s.add(Vale(stock_id=m.id, persona=persona, documento=d.documento.strip()))
     if extra:
         extra.stock_id = m.id; s.add(extra)
     s.commit()
@@ -250,6 +301,8 @@ def anular(mid: int, u=Depends(gerente), s=Depends(bd)):
     if m.tipo == "compra":
         raise HTTPException(409, "Una compra se anula desde Dinero.")
     revisar_anulacion(s, u.org_id, m)
+    if m.tipo == "prestamo" and prestado(s, u.org_id, m.producto_id, s.get(Vale, m.id).persona)[0] < m.cantidad:
+        raise HTTPException(409, "Ya hay devoluciones de este préstamo. Anúlalas primero.")
     if m.tipo == "consumo" and usado(s, u.org_id, m.producto_id, m.proyecto_id, m.item_id)[0] < m.cantidad:
         raise HTTPException(409, "Parte de ese material ya se devolvió. Anula primero la devolución.")
     if m.tipo == "credito":
