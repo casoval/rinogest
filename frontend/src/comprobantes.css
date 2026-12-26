@@ -1,0 +1,14 @@
+.modal.ancho { width: min(720px, 96vw); max-height: 92vh; overflow: auto; }
+.renglon { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.renglon select { flex: 2 1 200px; }
+.renglon input { flex: 1 1 100px; }
+.firmas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 72px; text-align: center; }
+.firmas span { border-top: 1px solid currentColor; padding-top: 4px; }
+.firmas small { display: block; }
+@media print {
+  body * { visibility: hidden; }
+  .imprimir, .imprimir * { visibility: visible; color: #000; }
+  .velo.imprimir { position: absolute; inset: 0 0 auto; background: none; display: block; }
+  .imprimir .modal { width: 100%; max-height: none; overflow: visible; box-shadow: none; background: #fff; }
+  .no-imprimir { display: none; }
+}

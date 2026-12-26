@@ -32,7 +32,7 @@ export function Kardex({ movs, productos, almacenes }: { movs: any[]; productos:
   let saldo = 0;
   const filas: (string | number)[][] = [];
   const obras: Record<string, number> = {};
-  [...movs].reverse().forEach((m) => {
+  [...movs].reverse().sort((x, y) => x.fecha.localeCompare(y.fecha)).forEach((m) => {
     const enRango = (!desde || m.fecha >= desde) && (!hasta || m.fecha <= hasta);
     const suyo = (!p || String(m.producto_id) === p) && (!a || m.origen === a || m.destino === a);
     if (!suyo) return;

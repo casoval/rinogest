@@ -158,11 +158,12 @@ def resumen(u=Depends(actual), s=Depends(bd)):
 
 def fila(s, m, alm, pro, ver):
     v = s.get(Vale, m.id)
+    from .comprobantes import fecha_de
     obra = s.get(Proyecto, m.proyecto_id) if m.proyecto_id else None
     return {"id": m.id, "tipo": m.tipo, "producto_id": m.producto_id, "producto": pro[m.producto_id].nombre,
             "cantidad": float(m.cantidad), "almacen": alm[m.origen_id or m.destino_id],
             "origen": alm.get(m.origen_id, ""), "destino": alm.get(m.destino_id, ""),
-            "fecha": (m.creado_en - timedelta(hours=4)).date().isoformat(), "costo": float(m.costo) if ver else None,
+            "fecha": fecha_de(s, m).isoformat(), "costo": float(m.costo) if ver else None,
             "obra": obra.nombre if obra else "", "persona": v.persona if v else "", "documento": v.documento if v else "",
             "nota": getattr(s.get(Extra, m.id), "nota", "")}
 
@@ -181,7 +182,11 @@ def nuevo_producto(d: NuevoProducto, u=Depends(actual), s=Depends(bd)):
     return {"ok": True}
 
 @rutas.post("/almacen/movimientos")
-def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
+def mover_uno(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
+    registrar(d, u, s); s.commit()
+    return {"ok": True}
+
+def registrar(d, u, s):
     bloquear(s, u)
     if d.tipo in ("credito", "ingreso"):
         permitir(u)
@@ -289,11 +294,15 @@ def mover(d: NuevoStock, u=Depends(actual), s=Depends(bd)):
     s.add(Vale(stock_id=m.id, persona=persona, documento=d.documento.strip()))
     if extra:
         extra.stock_id = m.id; s.add(extra)
-    s.commit()
-    return {"ok": True}
+    s.flush()
+    return m
 
 @rutas.post("/almacen/movimientos/{mid}/anular")
 def anular(mid: int, u=Depends(gerente), s=Depends(bd)):
+    deshacer(mid, u, s); s.commit()
+    return {"ok": True}
+
+def deshacer(mid, u, s):
     bloquear(s, u)
     m = s.get(Stock, mid)
     if not m or m.org_id != u.org_id or m.anulado:
@@ -310,8 +319,7 @@ def anular(mid: int, u=Depends(gerente), s=Depends(bd)):
         if s.scalar(select(Movimiento).where(Movimiento.deuda_id == x.deuda_id, Movimiento.estado.in_(["aprobado", "pendiente"])).limit(1)):
             raise HTTPException(409, "Esa deuda ya tiene pagos. Anúlalos primero en Dinero.")
         s.get(Deuda, x.deuda_id).total = 0
-    m.anulado = True; s.commit()
-    return {"ok": True}
+    m.anulado = True; s.flush()
 
 class NuevoAvance(BaseModel):
     item_id: int

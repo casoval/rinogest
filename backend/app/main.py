@@ -171,6 +171,8 @@ from .dinero import rutas  # noqa: E402
 app.include_router(rutas)
 from .almacen import rutas as rutas_almacen  # noqa: E402
 app.include_router(rutas_almacen)
+from .comprobantes import rutas as rutas_comprobantes  # noqa: E402
+app.include_router(rutas_comprobantes)
 from .planillas import rutas as rutas_planillas  # noqa: E402
 app.include_router(rutas_planillas)
 from .personal import rutas as rutas_personal  # noqa: E402
