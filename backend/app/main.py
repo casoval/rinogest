@@ -3,9 +3,11 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from decimal import Decimal
 from typing import Literal
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
+from types import SimpleNamespace
 from sqlalchemy import func, select
+from . import cuenta_rino
 from .db import Base, Item, Organizacion, Proyecto, Sesion, Session, Usuario, engine, Asignacion, SesionVence, UsuarioBaja, ahora
 
 PLANES = {"gratuito": (1, 1), "profesional": (5, 5), "empresa": (15, 15), "corporativo": (40, 40)}  # usuarios, proyectos
@@ -69,6 +71,13 @@ def crear_usuario(s, org_id, d, rol):
     s.add(u); s.flush()
     return u
 
+def alta_unica(s, correo, cuenta):
+    if cuenta["gratuita"] != "rinogest":
+        raise HTTPException(403, "Primero elige RinoGest en casoval.com/apps.")
+    nombre = str(cuenta.get("nombre") or correo)[:100]
+    org = Organizacion(nombre=nombre, plan="gratuito"); s.add(org); s.flush()
+    return crear_usuario(s, org.id, SimpleNamespace(nombre=nombre, correo=correo, clave=secrets.token_urlsafe(32)), "gerente")
+
 def abrir(s, u):
     t = secrets.token_hex(32)
     s.add_all([Sesion(token=t, usuario_id=u.id), SesionVence(token=t, vence=ahora() + timedelta(days=30))]); s.commit()
@@ -117,10 +126,26 @@ def ingreso(d: Acceso, s=Depends(bd)):
     if len(recientes) >= 8:
         raise HTTPException(429, "Demasiados intentos. Espera 15 minutos.")
     u = s.scalar(select(Usuario).where(Usuario.correo == correo))
-    if not u or not coincide(u, d.clave) or s.get(UsuarioBaja, u.id):
+    cuenta = None
+    if not u or not coincide(u, d.clave):
+        cuenta = cuenta_rino.consultar(correo, d.clave)
+    if not u and cuenta:  # primera entrada con la cuenta única
+        u = alta_unica(s, correo, cuenta)
+    elif not u or not (cuenta or coincide(u, d.clave)) or s.get(UsuarioBaja, u.id):
         FALLOS[correo] = recientes + [ahora()]
         raise HTTPException(401, "Correo o contraseña incorrectos.")
     FALLOS.pop(correo, None)
+    return abrir(s, u)
+
+@app.post("/api/ingreso-unico")
+def ingreso_unico(pedido: Request, s=Depends(bd)):
+    cuenta = cuenta_rino.por_sesion(pedido.cookies.get("rc_sesion", ""))
+    if not cuenta:
+        raise HTTPException(401, "No hay una sesión Rino abierta.")
+    correo = str(cuenta["correo"]).lower()
+    u = s.scalar(select(Usuario).where(Usuario.correo == correo)) or alta_unica(s, correo, cuenta)
+    if s.get(UsuarioBaja, u.id):
+        raise HTTPException(401, "Tu usuario está dado de baja.")
     return abrir(s, u)
 
 @app.post("/api/salir")

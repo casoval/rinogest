@@ -33,7 +33,7 @@ function App() {
   const [vista, setVista] = useState("");
   const [pendientes, setPendientes] = useState(0);
   const contar = () => api("pedidos").then((r) => setPendientes(r.pedidos.filter((p: any) => p.me_toca).length)).catch(() => {});
-  const salir = () => { api("salir", undefined, "POST").catch(() => {}); localStorage.removeItem("token"); setYo(null); setEquipo([]); setVista(""); setDentro(false); };
+  const salir = () => { api("salir", undefined, "POST").catch(() => {}); localStorage.removeItem("token"); localStorage.setItem("salio", "1"); setYo(null); setEquipo([]); setVista(""); setDentro(false); };
   const cargar = async () => {
     const u = await api("yo"); setYo(u); setLista(await api("proyectos"));
     if (u.rol === "gerente" || u.rol === "administrador") setEquipo((await api("equipo")).filter((x: any) => x.activo));
@@ -60,7 +60,7 @@ function App() {
           <div><span className="avatar">{yo.nombre[0].toUpperCase()}</span><div><strong>{yo.nombre}</strong><small>{yo.rol}</small></div>
             <Modal titulo="Contraseña" clase="enlace" campos={[["actual", "Contraseña actual", "password"], ["nueva", "Nueva (mínimo 8)", "password"]]}
               enviar={async (d) => { await api("mi-clave", d); alert("Contraseña cambiada."); }} />
-            <button className="enlace" onClick={salir}>Salir</button></div>
+            <a className="enlace" href="https://casoval.com/apps/">Apps</a> <button className="enlace" onClick={salir}>Salir</button></div>
         </header>
         <main>
           {v === "panel" && <Panel />}

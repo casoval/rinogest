@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./comun";
 import "./portada.css";
 
@@ -46,12 +46,16 @@ function Ingreso({ listo }: { listo: () => void }) {
         {error && <p className="pt-error" role="alert">{error}</p>}
         <button className="pt-entrar" disabled={enviando}>{enviando ? "Un momento…" : NUEVO ? "Crear cuenta" : "Entrar"}</button>
       </form>
-      <p className="pt-ayuda">¿Sin usuario o olvidaste tu contraseña? Pídelo al gerente de tu empresa.</p>
+      <p className="pt-ayuda">Usa tu cuenta Rino (se crea en casoval.com/apps). ¿Sin usuario? Pídelo al gerente de tu empresa.</p>
     </section>
   );
 }
 
 export default function Portada({ listo }: { listo: () => void }) {
+  const [aviso, setAviso] = useState("");
+  const unico = async () => { localStorage.setItem("token", (await api("ingreso-unico", undefined, "POST")).token); localStorage.removeItem("salio"); listo(); };
+  // entra solo si ya hay sesión Rino, salvo que la persona haya pulsado Salir
+  useEffect(() => { if (!localStorage.getItem("salio")) unico().catch((e) => { if (!/sesión Rino/.test(e.message)) setAviso(e.message); }); }, []);
   return (
     <div className="pt">
       <main>
@@ -63,6 +67,8 @@ export default function Portada({ listo }: { listo: () => void }) {
               <p>Pedidos, dinero, almacén y personal en un solo lugar, para saber en qué se gasta en cada obra.</p>
             </div>
             <Ingreso listo={listo} />
+            <p><button type="button" onClick={() => unico().catch((e) => setAviso(e.message))}>Continuar con mi cuenta Rino</button></p>
+            {aviso && <p role="alert">{aviso}</p>}
           </div>
         </section>
         <section className="pt-caja pt-seccion">
