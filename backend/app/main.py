@@ -1,193 +1,104 @@
-import hashlib, hmac, os, secrets
-from contextlib import asynccontextmanager
-from datetime import timedelta
-from decimal import Decimal
-from typing import Literal
-from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select
-from .db import Base, Item, Organizacion, Proyecto, Sesion, Session, Usuario, engine, Asignacion, SesionVence, UsuarioBaja, ahora
+"""API de la app de presupuestos de construcción.
 
-PLANES = {"gratuito": (1, 1), "profesional": (5, 5), "empresa": (15, 15), "corporativo": (40, 40)}  # usuarios, proyectos
-Rol = Literal["gerente", "administrador", "residente", "comprador", "almacenero", "contratista"]
+Ejecutar desde backend/:
+    uvicorn app.main:app --reload
+Documentación interactiva:  http://127.0.0.1:8000/docs
+"""
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi.middleware.gzip import GZipMiddleware
+from .lentas import RegistroLentas
+from fastapi import Depends, FastAPI, File, Request, UploadFile
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import FileResponse, JSONResponse
+
+from .api import (admin, admin_ia, ia as api_ia, ia_llamada as api_ia_llamada, archivos, auth, bibliotecas, bim, bim_vinculos, comunidad, configuracion, confirmaciones, equivalencias, foro, modelos, monedas,
+                  planes as api_planes, plantillas, proyectos, conjuntos, rendimientos, unidades, vistas)
+from .api.subida import leer_b1_subido
+from .auth.dependencias import usuario_actual
+from .db.alcance import ErrorAislamiento
+from .db.init_db import crear, sembrar_regiones
+from .ia.medicion import ErrorIa
+from .planes.limites import ErrorLimite
+
+PANTALLA = Path(__file__).parent / "static" / "index.html"
+
 
 @asynccontextmanager
-async def vida(_):
-    if os.getenv("AUTO_CREATE_DB", "1") == "1":  # en el servidor: 0, y manda Alembic
-        Base.metadata.create_all(engine)
+async def ciclo_de_vida(_app: FastAPI):
+    # Aplica las migraciones pendientes de Alembic (crea o actualiza la base sin perder datos).
+    # En producción con varios procesos: AUTO_CREATE_DB=0 y ejecutar `alembic upgrade head` una vez al desplegar.
+    if os.environ.get("AUTO_CREATE_DB", "1") == "1":
+        crear()
+        sembrar_regiones()
     yield
 
-app = FastAPI(title="RinoGest", lifespan=vida)
 
-def bd():
-    with Session() as s:
-        yield s
+from .api import apps
 
-def cifrar(clave: str, sal: str | None = None) -> str:
-    sal = sal or secrets.token_hex(16)
-    return sal + "$" + hashlib.pbkdf2_hmac("sha256", clave.encode(), sal.encode(), 600_000).hex()
+app = FastAPI(title="Presupuestos de Construcción", version="0.3.0", lifespan=ciclo_de_vida)
+# Las listas grandes (miles de recursos) pasan de megas a unos cientos de KB. No afecta a text/event-stream.
+app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=5)
+app.add_middleware(RegistroLentas)  # el más externo: mide también la compresión (ver lentas.py)
+app.include_router(auth.router)  # la única parte pública (registro, inicio de sesión)
+app.include_router(apps.router)  # cada ruta pide sesión
 
-def actual(authorization: str = Header(""), s=Depends(bd)) -> Usuario:
-    token = authorization.removeprefix("Bearer ")
-    ses, v = s.get(Sesion, token), s.get(SesionVence, token)
-    if not ses or not v or v.vence < ahora() or s.get(UsuarioBaja, ses.usuario_id):
-        raise HTTPException(401, "Inicia sesión.")
-    return s.get(Usuario, ses.usuario_id)
 
-def gerente(u=Depends(actual)):
-    if u.rol != "gerente":
-        raise HTTPException(403, "Solo el gerente puede hacer esto.")
-    return u
+@app.exception_handler(RequestValidationError)
+async def _validacion(request: Request, exc: RequestValidationError):
+    """Igual que el 422 de siempre, salvo cuando el valor rechazado es NaN/Infinity: FastAPI repite el valor recibido en el
+    detalle y JSON no puede escribirlo, lo que convertía un dato inválido en un error 500. Se devuelve el 422 sin ese eco."""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        errores = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in jsonable_encoder(exc.errors(), custom_encoder={float: lambda f: str(f)})]
+        return JSONResponse(status_code=422, content={"detail": errores})
 
-class Acceso(BaseModel):
-    correo: str = Field(pattern=r"^\S+@\S+\.\S+$")
-    clave: str = Field(min_length=8)
 
-class Registro(Acceso):
-    nombre: str = Field(min_length=2)
-    empresa: str = Field(min_length=2)
+# Todo lo demás exige haber iniciado sesión; cada petición ve solo los datos de su dueño (db/alcance.py).
+_protegido = [Depends(usuario_actual)]
+for _router in (conjuntos.router, vistas.router, proyectos.router, bim.router, bim_vinculos.router, plantillas.router, bibliotecas.router, modelos.router, archivos.router,
+                configuracion.router, unidades.router, equivalencias.router, confirmaciones.router, rendimientos.router, api_planes.router, api_ia.router,
+                monedas.router):
+    app.include_router(_router, dependencies=_protegido)
+app.include_router(api_ia_llamada.router)  # WebSocket de voz: comprueba sesión y origen por su cuenta
+app.include_router(admin.router)  # cada ruta exige rol admin
+app.include_router(admin_ia.router)  # administración de la IA: también solo admin
+app.include_router(foro.router)  # el foro de la comunidad: mirar es público; abrir temas, responder y reportar piden sesión (lo decide cada ruta)
+app.include_router(comunidad.router)  # mirar es público; publicar, llevar, calificar y comentar piden sesión (lo decide cada ruta)
 
-class Miembro(Acceso):
-    nombre: str = Field(min_length=2)
-    rol: Rol
 
-class NuevoProyecto(BaseModel):
-    nombre: str = Field(min_length=2)
+@app.exception_handler(ErrorLimite)
+async def _limite(_r: Request, e: ErrorLimite) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": str(e), "codigo": "LIMITE_PLAN", "recurso": e.recurso, "limite": e.limite})
 
-class NuevoItem(BaseModel):
-    descripcion: str = Field(min_length=2)
-    unidad: str = Field(min_length=1)
-    cantidad: Decimal = Field(gt=0)
-    precio: Decimal = Field(ge=0)
-    costo: Decimal | None = Field(None, ge=0)
 
-def crear_usuario(s, org_id, d, rol):
-    correo = d.correo.lower()
-    if s.scalar(select(Usuario).where(Usuario.correo == correo)):
-        raise HTTPException(409, "Ese correo ya está registrado.")
-    u = Usuario(org_id=org_id, nombre=d.nombre, correo=correo, clave=cifrar(d.clave), rol=rol)
-    s.add(u); s.flush()
-    return u
+@app.exception_handler(ErrorIa)
+async def _ia(_r: Request, e: ErrorIa) -> JSONResponse:
+    return JSONResponse(status_code=e.codigo, content={"detail": e.mensaje, "codigo": "IA", **e.extra})
 
-def abrir(s, u):
-    t = secrets.token_hex(32)
-    s.add_all([Sesion(token=t, usuario_id=u.id), SesionVence(token=t, vence=ahora() + timedelta(days=30))]); s.commit()
-    return {"token": t}
 
-def con_tope(s, modelo, u, i, que):
-    org = s.get(Organizacion, u.org_id, with_for_update=True)
-    tope = PLANES[org.plan][i]
-    q = select(func.count()).select_from(modelo).where(modelo.org_id == org.id)
-    if modelo is Usuario:
-        q = q.where(Usuario.id.not_in(select(UsuarioBaja.usuario_id)))
-    if s.scalar(q) >= tope:
-        raise HTTPException(403, f"Tu plan permite {tope} {que}.")
+@app.exception_handler(ErrorAislamiento)
+async def _ajeno(_r: Request, _e: ErrorAislamiento) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": "No encontrado."})
 
-JEFES = ("gerente", "administrador")
 
-def visibles(s, u):
-    """Obras que puede ver: los jefes todas; los demás, solo las asignadas."""
-    q = select(Proyecto).where(Proyecto.org_id == u.org_id).order_by(Proyecto.id)
-    if u.rol not in JEFES:
-        q = q.where(Proyecto.id.in_(select(Asignacion.proyecto_id).where(Asignacion.usuario_id == u.id)))
-    return s.scalars(q).all()
+@app.get("/", include_in_schema=False)
+def inicio() -> FileResponse:
+    """Pantalla simple de vista previa del B-1 (el frontend React corre aparte, en el puerto 5173)."""
+    return FileResponse(PANTALLA)
 
-def propio(s, u, pid) -> Proyecto:
-    p = s.get(Proyecto, pid)
-    if not p or p.org_id != u.org_id or (u.rol not in JEFES and not s.get(Asignacion, (pid, u.id))):
-        raise HTTPException(404, "Proyecto no encontrado.")
-    return p
 
-@app.post("/api/registro")
-def registro(d: Registro, s=Depends(bd)):
-    if os.getenv("REGISTRO_ABIERTO", "1") != "1":
-        raise HTTPException(403, "El registro está cerrado. Pide tu usuario al gerente.")
-    org = Organizacion(nombre=d.empresa, plan=os.getenv("PLAN_INICIAL", "gratuito")); s.add(org); s.flush()
-    return abrir(s, crear_usuario(s, org.id, d, "gerente"))
+@app.get("/salud")
+def salud() -> dict:
+    return {"estado": "ok"}
 
-FALLOS: dict[str, list] = {}  # en memoria: se reinicia con el servidor
 
-def coincide(u, clave):
-    return hmac.compare_digest(u.clave, cifrar(clave, u.clave.split("$")[0]))
-
-@app.post("/api/ingreso")
-def ingreso(d: Acceso, s=Depends(bd)):
-    correo, limite = d.correo.lower(), ahora() - timedelta(minutes=15)
-    recientes = [x for x in FALLOS.get(correo, []) if x > limite]
-    if len(recientes) >= 8:
-        raise HTTPException(429, "Demasiados intentos. Espera 15 minutos.")
-    u = s.scalar(select(Usuario).where(Usuario.correo == correo))
-    if not u or not coincide(u, d.clave) or s.get(UsuarioBaja, u.id):
-        FALLOS[correo] = recientes + [ahora()]
-        raise HTTPException(401, "Correo o contraseña incorrectos.")
-    FALLOS.pop(correo, None)
-    return abrir(s, u)
-
-@app.post("/api/salir")
-def salir(authorization: str = Header(""), u=Depends(actual), s=Depends(bd)):
-    token = authorization.removeprefix("Bearer ")
-    s.delete(s.get(SesionVence, token)); s.delete(s.get(Sesion, token)); s.commit()
-    return {"ok": True}
-
-@app.get("/api/yo")
-def yo(u=Depends(actual), s=Depends(bd)):
-    o = s.get(Organizacion, u.org_id)
-    return {"id": u.id, "nombre": u.nombre, "rol": u.rol, "empresa": o.nombre, "plan": o.plan}
-
-@app.get("/api/proyectos")
-def proyectos(u=Depends(actual), s=Depends(bd)):
-    return [{"id": p.id, "nombre": p.nombre} for p in visibles(s, u)]
-
-@app.post("/api/proyectos")
-def nuevo(d: NuevoProyecto, u=Depends(gerente), s=Depends(bd)):
-    con_tope(s, Proyecto, u, 1, "proyecto(s)")
-    s.add(Proyecto(org_id=u.org_id, nombre=d.nombre)); s.commit()
-    return {"ok": True}
-
-@app.get("/api/proyectos/{pid}/items")
-def items(pid: int, u=Depends(actual), s=Depends(bd)):
-    propio(s, u, pid)
-    # el contratista todavía no tiene ítems asignados: no ve precios
-    if u.rol in ("contratista", "almacenero"):
-        raise HTTPException(403, "Tu rol no ve el presupuesto.")
-    from .presupuesto import extras
-    return [{"id": i.id, "descripcion": i.descripcion, "unidad": i.unidad, "cantidad": float(i.cantidad), "precio": float(i.precio),
-             **extras(s, i.id, u.rol in JEFES)}
-            for i in s.scalars(select(Item).where(Item.proyecto_id == pid).order_by(Item.id))]
-
-@app.post("/api/proyectos/{pid}/items")
-def nuevo_item(pid: int, d: NuevoItem, u=Depends(actual), s=Depends(bd)):
-    propio(s, u, pid)
-    if u.rol not in ("gerente", "residente"):
-        raise HTTPException(403, "Tu rol no puede editar el presupuesto.")
-    from .presupuesto import poner_costo
-    i = Item(proyecto_id=pid, **d.model_dump(exclude={"costo"})); s.add(i); s.flush()
-    if u.rol == "gerente":
-        poner_costo(s, i.id, d.costo)
-    s.commit()
-    return {"ok": True}
-
-from .dinero import rutas  # noqa: E402
-app.include_router(rutas)
-from .almacen import rutas as rutas_almacen  # noqa: E402
-app.include_router(rutas_almacen)
-from .comprobantes import rutas as rutas_comprobantes  # noqa: E402
-app.include_router(rutas_comprobantes)
-from .planillas import rutas as rutas_planillas  # noqa: E402
-app.include_router(rutas_planillas)
-from .personal import rutas as rutas_personal  # noqa: E402
-app.include_router(rutas_personal)
-from .agente import rutas as rutas_agente  # noqa: E402
-app.include_router(rutas_agente)
-from .panel import rutas as rutas_panel  # noqa: E402
-app.include_router(rutas_panel)
-from .catalogo import rutas as rutas_catalogo  # noqa: E402
-app.include_router(rutas_catalogo)
-from .finanzas import rutas as rutas_finanzas  # noqa: E402
-app.include_router(rutas_finanzas)
-from .usuarios import rutas as rutas_usuarios  # noqa: E402
-app.include_router(rutas_usuarios)
-from .presupuesto import rutas as rutas_presupuesto  # noqa: E402
-app.include_router(rutas_presupuesto)
-from .pedidos import rutas as rutas_pedidos  # noqa: E402
-app.include_router(rutas_pedidos)
+@app.post("/importar/b1", dependencies=_protegido)
+def vista_previa_b1(archivo: UploadFile = File(...)) -> dict:
+    """Lee el B-1 y devuelve el resultado sin guardar nada."""
+    return leer_b1_subido(archivo).to_dict()
