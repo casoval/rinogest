@@ -4,13 +4,15 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from types import SimpleNamespace
 from sqlalchemy import func, select
 from . import cuenta_rino
 from .db import Base, Item, Organizacion, Proyecto, Sesion, Session, Usuario, engine, Asignacion, SesionVence, UsuarioBaja, ahora
 
-PLANES = {"gratuito": (1, 1), "profesional": (5, 5), "empresa": (15, 15), "corporativo": (40, 40)}  # usuarios, proyectos
+PLANES = {"gratuito": (1, 1), "basico": (3, 25), "profesional": (7, 100), "empresa": (15, 500),
+          "corporativo": (40, 500)}  # usuarios, proyectos
 Rol = Literal["gerente", "administrador", "residente", "comprador", "almacenero", "contratista"]
 
 @asynccontextmanager
@@ -20,6 +22,8 @@ async def vida(_):
     yield
 
 app = FastAPI(title="RinoGest", lifespan=vida)
+# solo la web de Casoval puede llamar desde otro dominio (panel de administración)
+app.add_middleware(CORSMiddleware, allow_origins=["https://casoval.com"], allow_credentials=True, allow_methods=["GET", "PUT"], allow_headers=["Content-Type"])
 
 def bd():
     with Session() as s:
@@ -72,7 +76,7 @@ def crear_usuario(s, org_id, d, rol):
     return u
 
 def alta_unica(s, correo, cuenta):
-    if cuenta["gratuita"] != "rinogest":
+    if "rinogest" not in (cuenta.get("activas") or [cuenta.get("gratuita")]):
         raise HTTPException(403, "Primero elige RinoGest en casoval.com/apps.")
     nombre = str(cuenta.get("nombre") or correo)[:100]
     org = Organizacion(nombre=nombre, plan="gratuito"); s.add(org); s.flush()
@@ -216,3 +220,6 @@ from .presupuesto import rutas as rutas_presupuesto  # noqa: E402
 app.include_router(rutas_presupuesto)
 from .pedidos import rutas as rutas_pedidos  # noqa: E402
 app.include_router(rutas_pedidos)
+
+from .plataforma import rutas as rutas_plataforma  # noqa: E402
+app.include_router(rutas_plataforma)

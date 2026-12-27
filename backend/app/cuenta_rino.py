@@ -17,7 +17,7 @@ def consultar(correo: str, clave: str) -> dict | None:
         # solo correos comprobados: si no, alguien podría registrar el correo de otra persona
         if u.get("correo_verificado") is not True or str(u.get("correo", "")).lower() != correo:
             return None
-        u["gratuita"] = json.loads(pedir("apps")).get("gratuita")
+        u.update(json.loads(pedir("apps")))
     except (OSError, ValueError) as e:
         logging.info("RinoCost no validó el acceso: %s", e)
         return None
@@ -39,7 +39,7 @@ def por_sesion(token: str) -> dict | None:
         u = leer("yo")
         if u.get("correo_verificado") is not True:
             return None
-        u["gratuita"] = leer("apps").get("gratuita")
+        u.update(leer("apps"))
     except (OSError, ValueError) as e:
         logging.info("Sesión Rino no válida: %s", e)
         return None
