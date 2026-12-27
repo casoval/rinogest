@@ -223,3 +223,6 @@ app.include_router(rutas_pedidos)
 
 from .plataforma import rutas as rutas_plataforma  # noqa: E402
 app.include_router(rutas_plataforma)
+
+from .vinculo import rutas as rutas_vinculo  # noqa: E402
+app.include_router(rutas_vinculo)

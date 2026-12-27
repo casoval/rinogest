@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, bs, Campo, Modal } from "./comun";
 import { Kardex, Prestamos, TIPOS } from "./reportes";
 import Comprobantes from "./comprobantes";
+import Bibliotecas from "./vinculo";
 
 const op = (l: any[]) => l.map((x) => [x.id, x.nombre]);
 
@@ -37,7 +38,8 @@ export default function Almacen({ yo, obras }: { yo: any; obras: any[] }) {
       {error && <p role="alert">{error}</p>}
       {(tab === "Productos" || tab === "Existencias") && <div className="acciones"><input placeholder="Buscar producto" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
         {tab === "Productos" && <select value={cat} onChange={(e) => setCat(e.target.value)}><option value="">Todas las categorías</option>{c.categorias.map((x: any) => <option key={x.id}>{x.nombre}</option>)}</select>}
-        {tab === "Productos" && edita && <Modal titulo="+ Nuevo producto" campos={prod()} enviar={enviar("catalogo/productos")} />}</div>}
+        {tab === "Productos" && edita && <Modal titulo="+ Nuevo producto" campos={prod()} enviar={enviar("catalogo/productos")} />}
+        {tab === "Productos" && jefe && <Bibliotecas listo={cargar} />}</div>}
       {tab === "Productos" && tabla(["Código", "Producto", "Categoría", "Existencia", "Mínimo", ""], c.productos.filter((p: any) => ve(p.nombre + p.codigo) && (!cat || p.categoria === cat)).map((p: any) =>
         <tr key={p.id}><td>{p.codigo}</td><td>{p.nombre}</td><td>{p.categoria}</td><td className={p.bajo ? "mal" : ""}>{p.existencia} {p.unidad}{p.bajo && " (bajo)"}</td><td>{p.minimo || ""}</td>
           <td>{edita && <><Modal titulo="Editar" clase="enlace" campos={prod(p)} enviar={enviar(`catalogo/productos/${p.id}`, {}, "PUT")} /><button className="enlace" onClick={quitar(`catalogo/productos/${p.id}`)}>Eliminar</button></>}</td></tr>))}

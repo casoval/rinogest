@@ -12,3 +12,5 @@
   .imprimir .modal { width: 100%; max-height: none; overflow: visible; box-shadow: none; background: #fff; }
   .no-imprimir { display: none; }
 }
+.opcion { display: flex; gap: 8px; align-items: center; }
+.opcion input { width: auto; }

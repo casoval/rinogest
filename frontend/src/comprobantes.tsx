@@ -11,18 +11,28 @@ export default function Comprobantes({ yo, obras, items, almacenes, productos, c
   const [f, setF] = useState<any>(null);
   const [ver, setVer] = useState<any>(null);
   const [error, setError] = useState("");
+  const [bib, setBib] = useState<any[]>([]);
   const [q, setQ] = useState(""), [clase, setClase] = useState(""), [desde, setDesde] = useState(""), [hasta, setHasta] = useState("");
   const jefe = yo.rol === "gerente" || yo.rol === "administrador";
   const puede = (m: string) => jefe || (m === "compra" ? ["residente", "comprador"] : ["residente", "almacenero"]).includes(yo.rol) && m !== "ingreso" && m !== "credito";
   const cargar = () => api("almacen/comprobantes").then(setLista);
   useEffect(() => { cargar().catch((e) => setError(e.message)); }, []);
+  const verBiblioteca = () => api("rinocost/catalogo").then(setBib).catch(() => {});
+  // el gerente refresca la copia al entrar; si RinoCost no responde, queda la anterior
+  useEffect(() => { verBiblioteca(); if (jefe) api("rinocost/sincronizar", undefined, "POST").then(async () => { await verBiblioteca(); await cambio(); }).catch(() => {}); }, []);
   const nuevo = (c: string) => { setError(""); setF({ clase: c, motivo: CLASES[c][1].find(puede), fecha: hoy(), lineas: [{}] }); };
   const pon = (k: string, v: any) => setF({ ...f, [k]: v });
   const linea = (i: number, k: string, v: string) => pon("lineas", f.lineas.map((x: any, j: number) => (j === i ? { ...x, [k]: v } : x)));
   const limpio = (o: any) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ""));
   const guardar = async (e: any) => {
     e.preventDefault(); setError("");
-    try { await api("almacen/comprobantes", { ...limpio(f), lineas: f.lineas.map(limpio) }); setF(null); await cargar(); await cambio(); } catch (x: any) { setError(x.message); }
+    try {
+      const lineas = [];
+      for (const l of f.lineas.map(limpio) as any[]) {  // lo elegido de la biblioteca obtiene su ficha
+        if (String(l.producto_id).startsWith("b")) l.producto_id = (await api(`rinocost/catalogo/${l.producto_id.slice(1)}/usar`, undefined, "POST")).producto_id;
+        lineas.push(l);
+      }
+      await api("almacen/comprobantes", { ...limpio(f), lineas }); setF(null); await cargar(); await cambio(); await verBiblioteca(); } catch (x: any) { setError(x.message); }
   };
   const anular = async (c: any) => {
     const motivo = prompt(`Motivo para anular ${c.codigo}`);
@@ -37,7 +47,7 @@ export default function Comprobantes({ yo, obras, items, almacenes, productos, c
     [c.codigo, c.persona, c.referencia, c.obra, c.observaciones, ...c.lineas.map((l: any) => l.producto)].join(" ").toLowerCase().includes(q.toLowerCase()));
   return (
     <>
-      <div className="acciones izq">{Object.entries(CLASES).map(([k, [t, m]]) => m.some(puede) && <button key={k} disabled={!almacenes.length || !productos.length} onClick={() => nuevo(k)}>+ {t}</button>)}</div>
+      <div className="acciones izq">{Object.entries(CLASES).map(([k, [t, m]]) => m.some(puede) && <button key={k} disabled={!almacenes.length || (!productos.length && !bib.length)} onClick={() => nuevo(k)}>+ {t}</button>)}</div>
       <div className="acciones izq">
         <input placeholder="Buscar número, persona, producto" value={q} onChange={(e) => setQ(e.target.value)} />
         <select aria-label="Clase" value={clase} onChange={(e) => setClase(e.target.value)}><option value="">Todos</option>{Object.entries(CLASES).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
@@ -63,7 +73,7 @@ export default function Comprobantes({ yo, obras, items, almacenes, productos, c
         {campo("observaciones", f.motivo === "ingreso" ? "Observaciones (indica el origen)" : "Observaciones", "text", f.motivo === "ingreso")}
         <h3>Productos</h3>
         {f.lineas.map((l: any, i: number) => <div className="renglon" key={i}>
-          <select aria-label="Producto" required value={l.producto_id || ""} onChange={(e) => linea(i, "producto_id", e.target.value)}><option value="">Producto</option>{productos.map((p: any) => <option key={p.id} value={p.id}>{p.nombre} ({p.existencia} {p.unidad})</option>)}</select>
+          <select aria-label="Producto" required value={l.producto_id || ""} onChange={(e) => linea(i, "producto_id", e.target.value)}><option value="">Producto</option>{productos.map((p: any) => <option key={p.id} value={p.id}>{p.nombre} ({p.existencia} {p.unidad})</option>)}{bib.length > 0 && <optgroup label="De la biblioteca">{bib.map((b) => <option key={"b" + b.id} value={"b" + b.id}>{b.nombre} ({b.unidad})</option>)}</optgroup>}</select>
           <input aria-label="Cantidad" placeholder="Cantidad" type="number" step="any" min="0" required value={l.cantidad || ""} onChange={(e) => linea(i, "cantidad", e.target.value)} />
           {conValor && <input aria-label="Importe total" placeholder="Importe Bs" type="number" step="0.01" required={f.motivo !== "ingreso"} value={l.total || ""} onChange={(e) => linea(i, "total", e.target.value)} />}
           {f.lineas.length > 1 && <button type="button" className="enlace" onClick={() => pon("lineas", f.lineas.filter((_: any, j: number) => j !== i))}>Quitar</button>}
