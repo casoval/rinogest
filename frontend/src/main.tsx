@@ -12,8 +12,10 @@ import Personal from "./personal";
 import Agente from "./agente";
 import Panel from "./panel";
 import Portada from "./portada";
+import Comunidad from "./comunidad";
 
 const ICONOS: Record<string, string> = {
+  comunidad: "M12 2a10 10 0 100 20 10 10 0 000-20zm-1 17.9A8 8 0 014 12l5 5zm7-2.5h-3v-4H8v-2h3V8h3l3-3a8 8 0 011 12.4z",
   pedidos: "M7 18a2 2 0 100 4 2 2 0 000-4zm10 0a2 2 0 100 4 2 2 0 000-4zM1 2v2h3l3.6 7.6-1.3 2.4c-.7 1.3.3 3 1.7 3h11v-2H8l1.1-2h7.4a2 2 0 001.8-1l3.6-6.5L20.2 4H5.2L4.3 2z",
   panel: "M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z",
   obras: "M3 21V9l9-6 9 6v12h-6v-7H9v7z",
@@ -23,7 +25,7 @@ const ICONOS: Record<string, string> = {
   asistente: "M9 3h6v10a3 3 0 01-6 0zM5 11h2a5 5 0 0010 0h2a7 7 0 01-6 6.9V22h-2v-4.1A7 7 0 015 11z",
   equipo: "M8 11a4 4 0 100-8 4 4 0 000 8zm9 0a3 3 0 100-6 3 3 0 000 6zM1 21c0-4 3-7 7-7s7 3 7 7zm16 0c0-3-1-5-2-6 4-1 8 2 8 6z",
 };
-const NOMBRES: Record<string, string> = { panel: "Inicio", obras: "Obras", pedidos: "Pedidos", dinero: "Dinero", almacen: "Almacén", personal: "Personal", asistente: "Asistente", equipo: "Equipo" };
+const NOMBRES: Record<string, string> = { panel: "Inicio", obras: "Obras", pedidos: "Pedidos", dinero: "Dinero", almacen: "Almacén", personal: "Personal", asistente: "Asistente", equipo: "Equipo", comunidad: "Comunidad" };
 
 function App() {
   const [yo, setYo] = useState<any>(null);
@@ -45,7 +47,7 @@ function App() {
   const jefe = gerente || yo.rol === "administrador";
   const tecnico = jefe || yo.rol === "residente";
   const menu = [jefe && "panel", "obras", yo.rol !== "contratista" && "pedidos", "dinero", yo.rol !== "contratista" && "almacen", tecnico && "personal",
-    yo.rol !== "contratista" && "asistente", gerente && "equipo"].filter(Boolean) as string[];
+    yo.rol !== "contratista" && "asistente", gerente && "equipo", yo.rol !== "contratista" && "comunidad"].filter(Boolean) as string[];
   const v = vista || menu[0];
   return (
     <div className="app">
@@ -64,6 +66,7 @@ function App() {
         </header>
         <main>
           {v === "panel" && <Panel />}
+          {v === "comunidad" && <Comunidad />}
           {v === "pedidos" && <Pedidos yo={yo} cambio={contar} />}
           {v === "dinero" && <Dinero yo={yo} obras={lista} equipo={equipo} />}
           {v === "almacen" && <Almacen yo={yo} obras={lista} />}

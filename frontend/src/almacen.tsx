@@ -3,6 +3,7 @@ import { api, bs, Campo, Modal } from "./comun";
 import { Kardex, Prestamos, TIPOS } from "./reportes";
 import Comprobantes from "./comprobantes";
 import Bibliotecas from "./vinculo";
+import Biblioteca from "./biblioteca";
 
 const op = (l: any[]) => l.map((x) => [x.id, x.nombre]);
 
@@ -34,12 +35,13 @@ export default function Almacen({ yo, obras }: { yo: any; obras: any[] }) {
       <div className="kpis">{[["Productos", c.productos.length], ["Categorías", c.categorias.length], ["Almacenes", d.almacenes.length], ["Bajo el mínimo", bajos]].map(([t, v]) => <div className="kpi" key={t as string}><small>{t}</small><strong>{v}</strong></div>)}</div>
       {listo && (jefe || rol === "almacenero") && <div className="acciones izq"><Modal titulo="Inventario físico" campos={[["producto_id", "Producto", op(c.productos)], ["almacen_id", "Almacén", op(d.almacenes)], ["cantidad", "Cantidad contada", "number"], ["nota", "Motivo o quién contó"]]} enviar={enviar("almacen/movimientos", { tipo: "conteo" })} /></div>}
       {!listo && <p className="vacio">Para registrar movimientos, crea al menos un almacén y un producto en sus pestañas.</p>}
-      <div className="pestanas">{["Comprobantes", "Productos", "Existencias", "Movimientos", "Préstamos", "Kardex y reportes", "Categorías", "Almacenes"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); setError(""); }}>{x}</button>)}</div>
+      <div className="pestanas">{["Comprobantes", "Productos", "Biblioteca", "Existencias", "Movimientos", "Préstamos", "Kardex y reportes", "Categorías", "Almacenes"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); setError(""); }}>{x}</button>)}</div>
       {error && <p role="alert">{error}</p>}
       {(tab === "Productos" || tab === "Existencias") && <div className="acciones"><input placeholder="Buscar producto" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
         {tab === "Productos" && <select value={cat} onChange={(e) => setCat(e.target.value)}><option value="">Todas las categorías</option>{c.categorias.map((x: any) => <option key={x.id}>{x.nombre}</option>)}</select>}
         {tab === "Productos" && edita && <Modal titulo="+ Nuevo producto" campos={prod()} enviar={enviar("catalogo/productos")} />}
         {tab === "Productos" && jefe && <Bibliotecas listo={cargar} />}</div>}
+      {tab === "Biblioteca" && <Biblioteca jefe={jefe} cambio={cargar} />}
       {tab === "Productos" && tabla(["Código", "Producto", "Categoría", "Existencia", "Mínimo", ""], c.productos.filter((p: any) => ve(p.nombre + p.codigo) && (!cat || p.categoria === cat)).map((p: any) =>
         <tr key={p.id}><td>{p.codigo}</td><td>{p.nombre}</td><td>{p.categoria}</td><td className={p.bajo ? "mal" : ""}>{p.existencia} {p.unidad}{p.bajo && " (bajo)"}</td><td>{p.minimo || ""}</td>
           <td>{edita && <><Modal titulo="Editar" clase="enlace" campos={prod(p)} enviar={enviar(`catalogo/productos/${p.id}`, {}, "PUT")} /><button className="enlace" onClick={quitar(`catalogo/productos/${p.id}`)}>Eliminar</button></>}</td></tr>))}

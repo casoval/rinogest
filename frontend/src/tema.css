@@ -32,3 +32,4 @@ aside svg{width:16px;height:16px}
 .globo{margin-left:2px}
 main{padding:16px 22px 56px}
 }
+@media(max-width:760px){aside nav{overflow-x:auto}aside nav button{min-width:58px;flex-shrink:0}}

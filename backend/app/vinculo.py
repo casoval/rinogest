@@ -167,3 +167,25 @@ def usar(cid: int, u=Depends(equipo), s=Depends(bd)):
         s.add(Insumo(producto_id=p.id, vinculo_id=v.id, recurso_id=c.recurso_id, nombre=c.nombre, unidad=p.unidad))
     s.commit()
     return {"producto_id": p.id}
+
+@rutas.get("/insumos")
+def insumos(u=Depends(equipo), s=Depends(bd)):
+    """Todos los insumos de las bibliotecas vinculadas (solo lectura)."""
+    libs = {v.id: v.nombre for v in s.scalars(select(Biblioteca).where(Biblioteca.org_id == u.org_id))}
+    return [{"id": c.id, "biblioteca": libs[c.vinculo_id], "codigo": c.codigo, "nombre": c.nombre, "unidad": c.unidad, "tipo": c.tipo}
+            for c in filas(s, u.org_id)]
+
+@rutas.post("/importar/{bid}")
+def importar(bid: int, pedido: Request, u=Depends(jefe), s=Depends(bd)):
+    """Copia los insumos como productos propios, sin vínculo: se pueden editar y no vuelven a cambiar solos."""
+    ya = {clave(n) for n in s.scalars(select(Producto.nombre).where(Producto.org_id == u.org_id))}
+    nuevos = 0
+    for r in leer(pedido, f"/{bid}/recursos"):
+        nombre = " ".join(r["nombre"].split())[:100]
+        if r["tipo"] not in TIPOS or len(nombre) < 2 or clave(nombre) in ya:
+            continue
+        p = Producto(org_id=u.org_id, nombre=nombre, unidad=(r["unidad"] or "u")[:20]); s.add(p); s.flush()
+        s.add(ProductoInfo(producto_id=p.id, codigo=(r.get("codigo") or "")[:40], tipo=TIPOS[r["tipo"]]))
+        ya.add(clave(nombre)); nuevos += 1
+    s.commit()
+    return {"nuevos": nuevos}
